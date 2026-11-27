@@ -9,7 +9,7 @@
 | 图数据库与调试 | Neo4j 2026.10.x，使用 Cypher 25。图关系、向量索引和全文索引放在同一个实例。 | Windows 本地开发优先装 Neo4j Desktop 2.x，在内置 Query 工具查看图、执行 Cypher。若 Docker 已可用，也可用官方 Neo4j 镜像启动实例，两种方式任选。 [Desktop 安装](https://neo4j.com/docs/desktop/current/installation/) · [Search 索引](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/) · [Docker 部署](https://neo4j.com/docs/operations-manual/current/docker/) |
 | 业务数据库 | 复用 SQLite，存入住、工单、审核和资料原稿。 | 若当前 Navicat 版本支持 SQLite，可以用它查看业务数据。Neo4j 使用 Desktop Query 管理。 [Navicat 支持的数据库](https://www.navicat.com/en/products/navicat-premium-feature-matrix) · [Neo4j Query](https://neo4j.com/docs/desktop/current/query/) |
 | Python 与编排 | 复用 `lang_env` 的 Python 3.12。用官方 `neo4j` 驱动执行检索，`neo4j-graphrag` 可用于验证混合检索。用 LangGraph `StateGraph` 编排，Pydantic v2 校验工具参数和响应。 | 后续实现时将依赖装到项目 `.deps/`。 [Neo4j GraphRAG Python](https://neo4j.com/docs/neo4j-graphrag-python/current/) · [LangGraph 工作流](https://docs.langchain.com/oss/python/langgraph/workflows-agents) · [Pydantic](https://docs.pydantic.dev/latest/) |
-| 视觉与向量模型 | 首选百炼 `qwen3.7-plus`，用于看图提取地点线索与结构化参数。文字资料向量使用 `qwen3.7-text-embedding-flash`，明确指定 1024 维，与 Neo4j 索引一致。 | 开通模型服务并确认所用地域提供这两个模型。按此方案通过 API 调用，本地可直接使用现有 Python 环境。 [视觉模型](https://help.aliyun.com/zh/model-studio/text-generation-model/) · [Embedding 模型](https://help.aliyun.com/en/model-studio/embedding-rerank-model/) |
+| 视觉与向量模型 | 首选百炼 `qwen3.8-omni-flash`，用于看图提取地点线索与结构化参数。文字资料向量使用 `qwen3.7-text-embedding-flash`，明确指定 1024 维，与 Neo4j 索引一致。 | 开通模型服务并确认所用地域提供这两个模型。按此方案通过 API 调用，本地可直接使用现有 Python 环境。 [视觉模型](https://help.aliyun.com/zh/model-studio/omni/) · [Embedding 模型](https://help.aliyun.com/en/model-studio/embedding-rerank-model/) |
 | 地点、路线与地图 | 后端用高德 Web 服务的 POI 2.0 和路径规划 2.0。前端用高德地图 JS API 2.0。 | 申请 Web 服务 Key 供后端用。H5 申请 JS API Key、配置域名与安全密钥代理。 [POI 2.0](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [路径规划 2.0](https://lbs.amap.com/api/webservice/guide/api/newroute) · [JS API 安全配置](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) |
 
 本地最短准备路径是启动一个 Neo4j Desktop 实例，用 Query 跑 `RETURN 1`，再接 Python 驱动。现有 Navicat 继续管理业务库。这个阶段的图、全文和向量索引由 Neo4j 一起提供。
@@ -24,6 +24,29 @@
 | 百炼视觉与向量 | `HOTEL_BAILIAN_BASE_URL` 填业务空间的 OpenAI 兼容 Base URL，`HOTEL_BAILIAN_API_KEY` 填该空间的密钥。视觉模型和向量模型已给出默认值。维度与 Neo4j 索引设为同一数值。 [百炼兼容接口](https://help.aliyun.com/zh/model-studio/more-tools) · [向量接口](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai) |
 | 高德地点和路线 | `HOTEL_AMAP_WEB_KEY` 填 Web 服务 Key。复用 `HOTEL_CITY` 和 `HOTEL_ORIGIN` 指定酒店所在城市和默认起点。 |
 | H5 实时地图 | `HOTEL_AMAP_JS_KEY` 填为 H5 域名申请的 JS API Key，`HOTEL_AMAP_JS_SECURITY_CODE` 由服务端代理使用。`HOTEL_AMAP_JS_PROXY_URL` 填前端传给 `serviceHost` 的代理地址。 [高德安全配置](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) |
+
+
+### 安装 Neo4j Desktop
+
+1. 在 [Neo4j 官方下载页](https://neo4j.com/deployment-center/#desktop) 的 Neo4j Desktop 区域选择当前 2.x 版本的 Windows `.exe`，下载后运行安装程序。
+2. 打开 Desktop，选择 **Get started** 创建本地实例。实例名称可填 `hotel-assistant`，数据库版本选设计使用的 2026.10.x，并设置数据库密码。
+3. 启动实例，进入 **Connect → Query**，选择 `neo4j` 数据库并执行 `RETURN 1 AS ok`。得到 `ok = 1` 后，把实例的连接地址、用户名和数据库密码填入 `HOTEL_NEO4J_*`。本机默认 Bolt 端口是 7687，实际端口以 Desktop 显示为准。 [创建实例](https://neo4j.com/docs/desktop/current/operations/instance-management/) · [打开 Query](https://neo4j.com/docs/browser/deployment-modes/neo4j-desktop/)
+
+### 选择百炼模型
+
+视觉使用当前控制台可见的 `qwen3.8-omni-flash`。它接收图片并以文本回答，可提取地标和招牌等可供 POI 搜索的线索。`qwen-image-2.1-pro` 和 `qwen-image-2.1-turbo` 用于图像生成或编辑。旅行图片卡片继续使用许可可展示的实拍素材。 [Qwen-Omni](https://help.aliyun.com/zh/model-studio/omni/) · [图像生成与编辑](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference)
+
+`HOTEL_BAILIAN_BASE_URL` 使用与 API Key 同地域、同工作空间的 OpenAI 兼容基础地址。北京工作空间示例为 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，模型适配器选用 `/chat/completions` 与 `/embeddings`。开始建索引前，在百炼模型广场单独确认向量模型。`qwen3.7-text-embedding-flash` 是当前配置，若工作空间提供 `text-embedding-v4`，可以将 `HOTEL_EMBEDDING_MODEL` 填为后者，维度保持 1024。 [百炼接入指南](https://help.aliyun.com/zh/model-studio/more-tools) · [向量接口与维度](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai)
+
+### 申请高德 Key 与部署地图代理
+
+在 [高德控制台](https://console.amap.com/dev/key/app) 打开 **应用管理 → 我的应用**，创建一个酒店助手应用，再添加两个不同平台的 Key。
+
+1. **后端地点查询和路线规划**。添加 Key 时选择 **Web 服务**，把 Key 填入 `HOTEL_AMAP_WEB_KEY`。同时填写 `HOTEL_CITY`（酒店所在城市）和 `HOTEL_ORIGIN`（酒店全称或准确地址）。后端使用该 Key 查询 POI 和路线。 [申请 Web 服务 Key](https://lbs.amap.com/api/webservice/create-project-and-key)
+2. **H5 实时地图**。另外添加一个 **Web端（JS API）** 的 Key，将联调或正式 H5 域名配置到该 Key 的域名白名单。Key 填入 `HOTEL_AMAP_JS_KEY`，同一行 Key 对应的安全密钥填入 `HOTEL_AMAP_JS_SECURITY_CODE`。 [申请 JS API Key](https://lbs.amap.com/api/javascript-api-v2/prerequisites) · [域名白名单说明](https://lbs.amap.com/api/javascript-api/guide/abc/prepare)
+3. **前端联调**。部署负责人按高德文档配置反向代理，代理在服务端加上安全密钥。代理可访问后，将完整地址（例如 `https://hotel.example.com/_AMapService`）填入 `HOTEL_AMAP_JS_PROXY_URL`，由前端在加载地图 SDK 前设置为 `serviceHost`。手机 H5 用 HTTPS 获取定位权限。 [高德安全密钥代理](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) · [浏览器定位](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition)
+
+上述设置是图谱、视觉和高德适配器的联调输入。Neo4j 实例、模型账号权限和地图代理需各自验证后才能验收完整链路。
 
 ## 图增强 RAG
 
