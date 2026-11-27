@@ -32,7 +32,8 @@ class GraphStoreConnectionTest(unittest.TestCase):
             (SETTINGS["HOTEL_NEO4J_USERNAME"], SETTINGS["HOTEL_NEO4J_PASSWORD"]),
         )
         driver.execute_query.assert_called_once_with(
-            "RETURN 1 AS ok", database_=SETTINGS["HOTEL_NEO4J_DATABASE"], routing_=RoutingControl.READ
+            "RETURN 1 AS ok", parameters_=None,
+            database_=SETTINGS["HOTEL_NEO4J_DATABASE"], routing_=RoutingControl.READ
         )
         driver.close.assert_called_once_with()
 
@@ -49,3 +50,12 @@ class GraphStoreConnectionTest(unittest.TestCase):
         with self.assertRaisesRegex(GraphStoreError, "认证失败") as caught:
             GraphStore(driver, "neo4j").check_connection()
         self.assertNotIn(SETTINGS["HOTEL_NEO4J_PASSWORD"], str(caught.exception))
+
+    def test_demo_import_does_not_use_an_existing_non_demo_hotel(self):
+        driver = Mock()
+        driver.execute_query.return_value = Mock(records=[])
+        with self.assertRaisesRegex(GraphStoreError, "目标酒店 ID"):
+            GraphStore(driver, "neo4j").import_demo()
+        arguments = driver.execute_query.call_args.kwargs
+        self.assertEqual(arguments["parameters_"]["hotel"]["id"], "demo-xian")
+        self.assertEqual(arguments["routing_"], RoutingControl.WRITE)

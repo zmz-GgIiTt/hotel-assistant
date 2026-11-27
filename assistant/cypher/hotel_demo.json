@@ -1,0 +1,119 @@
+{
+  "hotel": {
+    "id": "demo-xian",
+    "name": "长安云栖酒店（演示）"
+  },
+  "documents": [
+    {
+      "id": "facilities",
+      "version": 1,
+      "title": "设施导览（演示）",
+      "visibility": "public",
+      "published_at": "2026-11-27T09:00:00+08:00",
+      "chunks": [
+        {
+          "id": "facilities:1:1",
+          "position": 1,
+          "title": "餐厅楼层",
+          "content": "全日制餐厅位于酒店一层。",
+          "aliases": [
+            "餐厅",
+            "早餐厅",
+            "楼层"
+          ]
+        },
+        {
+          "id": "facilities:1:2",
+          "position": 2,
+          "title": "早餐营业时段",
+          "content": "全日制餐厅的早餐供应时间为 07:00 至 10:00。",
+          "aliases": [
+            "早餐",
+            "早饭",
+            "供应时间"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "front-desk",
+      "version": 1,
+      "title": "前台须知（演示）",
+      "visibility": "public",
+      "published_at": "2026-11-27T09:00:00+08:00",
+      "chunks": [
+        {
+          "id": "front-desk:1:1",
+          "position": 1,
+          "title": "退房时间",
+          "content": "演示酒店的常规退房时间为中午 12:00。",
+          "aliases": [
+            "退房",
+            "离店",
+            "前台"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "resident-guide",
+      "version": 1,
+      "title": "住客服务（演示）",
+      "visibility": "resident",
+      "published_at": "2026-11-27T09:00:00+08:00",
+      "chunks": [
+        {
+          "id": "resident-guide:1:1",
+          "position": 1,
+          "title": "客房网络",
+          "content": "住客可在客房入住卡上查看客房网络的连接方式。",
+          "aliases": [
+            "客房网络",
+            "无线网络",
+            "Wi-Fi"
+          ]
+        }
+      ]
+    }
+  ],
+  "floors": [
+    {
+      "id": "level-1",
+      "name": "一层"
+    }
+  ],
+  "hours": [
+    {
+      "id": "breakfast",
+      "name": "早餐",
+      "opens_at": "07:00",
+      "closes_at": "10:00"
+    }
+  ],
+  "facilities": [
+    {
+      "id": "breakfast-restaurant",
+      "name": "全日制餐厅",
+      "aliases": [
+        "餐厅",
+        "早餐厅"
+      ],
+      "floor_id": "level-1",
+      "hours_id": "breakfast",
+      "floor_source": "facilities:1:1",
+      "hours_source": "facilities:1:2"
+    }
+  ],
+  "policies": [
+    {
+      "id": "checkout",
+      "name": "退房时间",
+      "source": "front-desk:1:1"
+    },
+    {
+      "id": "guest-wifi",
+      "name": "客房网络",
+      "source": "resident-guide:1:1"
+    }
+  ]
+}

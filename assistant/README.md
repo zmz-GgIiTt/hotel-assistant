@@ -36,6 +36,16 @@ assistant/
 
 返回 `ok = 1` 即通过。命令读取 `.env` 中的 Neo4j 配置。
 
+在本机开发实例按顺序建立约束、导入演示资料，并核对早餐的楼层、时段和来源。
+
+```powershell
+& $hotelPython -m assistant.graph_store --init-schema
+& $hotelPython -m assistant.graph_store --import-demo
+& $hotelPython -m assistant.graph_store --verify-demo
+```
+
+演示酒店的数据标识为 `demo-xian`。重复导入同一版资料后应仍有 13 个节点和 14 条关系，早餐演示答案为一层、07:00 至 10:00。
+
 ## 后端开发与验证
 
 在项目根目录使用已有的 Conda `lang_env`，按 [运行说明](../README.md#本地运行) 设置 `$hotelPython` 和 `PYTHONPATH`。先运行分流单测，再用 HTTP 集成测试验证权限、草稿确认、知识审核和旅行缓存。
@@ -51,4 +61,4 @@ assistant/
 
 ## 本阶段的范围
 
-以规则分流、SQLite 资料检索和可选的生成模型作为可运行基线。实施手册中的第一项开发是 Neo4j Python 驱动连接。前端可用手册中的模拟响应联调。
+以规则分流、SQLite 资料检索和可选的生成模型作为可运行基线。实施手册的 1.1 至 1.4 已完成，下一步是 2.1 验证向量模型。前端可用手册中的模拟响应联调。
