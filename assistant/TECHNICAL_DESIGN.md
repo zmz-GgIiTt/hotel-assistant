@@ -1,22 +1,183 @@
-# 酒店助手技术设计
+# 图增强 RAG 与多模态旅行 Agent 实施手册
 
-本文定义下一阶段的图增强 RAG 与多模态 Agent。现有基线使用规则分流和 SQLite 资料检索，实现在 `assistant/`。新版沿用入住权限、服务请求草稿和工单确认契约。地图方案按当前 H5 和中国大陆酒店场景设计，前端团队负责界面与地图渲染。
+首期面向一间演示酒店和西安市，以手机扫码 H5 为验收入口。后端实现酒店服务转接、图增强问答和旅行 Agent；前端团队实现上传、图片卡片、地图和确认卡交互。旅行的地点、美食、路线、天气和道路路况直接用高德。景区实时客流暂缓，现有调用发来 `kind=crowd` 时给出功能暂不开放的提示。
 
-## 技术选型与软件准备
+**当前进度**。2026-11-27 已用本地 `.env` 的连接参数，通过 Neo4j Desktop 自带 Cypher Shell 在 `neo4j` 库执行只读查询，返回 `ok = 1`。代码基线仍是 [现有助手](README.md) 的规则分流、SQLite 资料检索和通用旅行适配器。下表中的文件名是后续落点，首项开发从 **1.1 Python 驱动连接** 开始。
 
-| 用途 | 选型 | 需要准备 |
-| --- | --- | --- |
-| 图数据库与调试 | Neo4j 2026.10.x，使用 Cypher 25。图关系、向量索引和全文索引放在同一个实例。 | Windows 本地开发优先装 Neo4j Desktop 2.x，在内置 Query 工具查看图、执行 Cypher。若 Docker 已可用，也可用官方 Neo4j 镜像启动实例，两种方式任选。 [Desktop 安装](https://neo4j.com/docs/desktop/current/installation/) · [Search 索引](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/) · [Docker 部署](https://neo4j.com/docs/operations-manual/current/docker/) |
-| 业务数据库 | 复用 SQLite，存入住、工单、审核和资料原稿。 | 若当前 Navicat 版本支持 SQLite，可以用它查看业务数据。Neo4j 使用 Desktop Query 管理。 [Navicat 支持的数据库](https://www.navicat.com/en/products/navicat-premium-feature-matrix) · [Neo4j Query](https://neo4j.com/docs/desktop/current/query/) |
-| Python 与编排 | 复用 `lang_env` 的 Python 3.12。用官方 `neo4j` 驱动执行检索，`neo4j-graphrag` 可用于验证混合检索。用 LangGraph `StateGraph` 编排，Pydantic v2 校验工具参数和响应。 | 后续实现时将依赖装到项目 `.deps/`。 [Neo4j GraphRAG Python](https://neo4j.com/docs/neo4j-graphrag-python/current/) · [LangGraph 工作流](https://docs.langchain.com/oss/python/langgraph/workflows-agents) · [Pydantic](https://docs.pydantic.dev/latest/) |
-| 视觉与向量模型 | 首选百炼 `qwen3.8-omni-flash`，用于看图提取地点线索与结构化参数。文字资料向量使用 `qwen3.7-text-embedding-flash`，明确指定 1024 维，与 Neo4j 索引一致。 | 开通模型服务并确认所用地域提供这两个模型。按此方案通过 API 调用，本地可直接使用现有 Python 环境。 [视觉模型](https://help.aliyun.com/zh/model-studio/omni/) · [Embedding 模型](https://help.aliyun.com/en/model-studio/embedding-rerank-model/) |
-| 地点、路线与地图 | 后端用高德 Web 服务的 POI 2.0 和路径规划 2.0。前端用高德地图 JS API 2.0。 | 申请 Web 服务 Key 供后端用。H5 申请 JS API Key、配置域名与安全密钥代理。 [POI 2.0](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [路径规划 2.0](https://lbs.amap.com/api/webservice/guide/api/newroute) · [JS API 安全配置](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) |
+## 实施顺序
 
-本地最短准备路径是启动一个 Neo4j Desktop 实例，用 Query 跑 `RETURN 1`，再接 Python 驱动。现有 Navicat 继续管理业务库。这个阶段的图、全文和向量索引由 Neo4j 一起提供。
+| 顺序 | 功能 | 依赖 | 本阶段完成的标志 |
+| --- | --- | --- | --- |
+| 1 | Neo4j 驱动、图结构和演示入库 | 本机实例已验证 | 重复导入结果一致，能查出餐厅所在楼层和营业时间 |
+| 2 | 词法与向量混合检索 | 1、可用的百炼向量模型 | 同义表达可检索，公开与住客资料分开 |
+| 3 | 图关系扩展、客房问答 | 2 | 回答多跳问题并附来源，资料不足进入人工审核 |
+| 4 | 知识资料发布和重试 | 3 | 更新后可查新版，失败有状态可重试 |
+| 5 | 高德地点、路线、天气、路况 | 高德 Web 服务 Key | 每项工具可独立调用，结果能被现有 API 返回 |
+| 6 | 上传、看图、返回景点和美食图片 | 5 的地点查询、可用的百炼视觉模型 | 上传一张图，得到可核对的地点候选和可展示的图片 |
+| 7 | LangGraph Agent 和酒店服务转接 | 3、5、6 | 文本和图片能分流到正确工具，工单仍待住客确认 |
+| 8 | 手机 H5 接口与前端联调 | 7、H5 地图代理 | 手机实测扫码、上传、地图、路线和工单进度 |
+| 9 | 回归与交付 | 所选功能的验收用例 | 测试与变更记录对应同一提交 |
 
-## 配置填写
+每次实现当前编号的功能时，先读表中的依赖与现有入口，完成该步骤的产物和验收用例，再记录结果。独立工具可先用模拟响应验证行为，真实调用结果单独记录。统一使用现有 `lang_env`（Python 3.12）和项目 `.deps/`；配置键和取值方法见本页末尾。
 
-从根目录的 `.env` 按功能组填写，公开默认值和键名见 [配置模板](../.env.example)。现有文字模型继续使用 `HOTEL_LLM_*`。下列新设置留作后续适配器接入。
+## 1 Neo4j 驱动、图结构和演示入库
+
+业务的入住、工单、人工审核及原稿继续读写 SQLite。Neo4j 保存经过审核的资料片段、实体关系和证据来源。
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 1.1 | 让 Python 读取四个 `HOTEL_NEO4J_*` 配置，连接指定数据库并执行一个只读探针 | 官方 `neo4j` Python 驱动、Bolt、现有 `backend/config.py`；连接代码放 `assistant/graph_store.py` | 在 `lang_env` 执行 `RETURN 1 AS ok`，结果为 `1`。连接失败时返回可诊断错误，日志不含密码。 |
+| 1.2 | 定义 `Hotel`、`Facility`、`Floor`、`ServiceHours`、`Policy`、`Document`、`Chunk` 节点以及下图的关系 | Neo4j 2026.10.x、Cypher 25；将约束和关系约定放在 `assistant/cypher/` | 给文档、片段和实体建立可重复定位的键，重复运行结构初始化无错误。 |
+| 1.3 | 添加一批标为演示的资料，含餐厅楼层、早餐时段、入住规则和一条仅住客可见的条目。按条目导入并关联来源 | 结构化 JSON 测试夹具、参数化 `MERGE` 和 Neo4j 写事务 | 导入前后核对节点与关系数量，第二次导入不增加副本。 |
+| 1.4 | 从酒店查到餐厅，再查楼层、营业时间及各自对应的资料片段 | 固定路径 Cypher 查询，开发时用 Neo4j Desktop Query 调试 | 测试问法「早餐在哪层、几点结束」能取得演示的楼层、结束时间和两项来源。 |
+
+```text
+Hotel   ──HAS_FACILITY──→ Facility ──LOCATED_ON──→ Floor
+Hotel   ──HAS_POLICY────→ Policy
+Facility ──HAS_HOURS────→ ServiceHours
+Document ──HAS_CHUNK────→ Chunk ──MENTIONS─────→ Facility / Policy / ServiceHours
+```
+
+`Document` 使用 `hotel_id`、`document_id`、`version` 定位。片段存正文、标题、顺序、可见范围和来源。营业时间和楼层等事实关系保留 `source_chunk_id`。实体按酒店范围和稳定 ID 归并，别名作为检索字段。房号、预订引用、住客照片和定位留在各自业务边界内。[Neo4j Python 驱动连接](https://neo4j.com/docs/python-manual/current/connect/) · [Neo4j Query](https://neo4j.com/docs/desktop/current/query/)
+
+## 2 向量、全文与混合检索
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 2.1 | 用当前工作空间做一次向量请求，确认 `HOTEL_EMBEDDING_MODEL` 实际可用 | 百炼 OpenAI 兼容 `/embeddings`，使用 `HOTEL_BAILIAN_*` 和 `HOTEL_EMBEDDING_DIMENSIONS=1024`；适配器放 `assistant/embeddings.py` | 一条测试文本返回 1024 个有限数值。模型、权限或限流失败能分辨。 |
+| 2.2 | 对审核通过的片段生成向量，保存模型标识和维度。变更模型或维度时在独立索引上重建后切换 | 模型批量接口、Neo4j 向量索引；`PublicChunk` 与 `ResidentChunk` 使用不同检索标签和索引 | 向量和索引维度一致，索引处于 `ONLINE`。同一版本再次入库不重复生成嵌入。 |
+| 2.3 | 为两类可见范围建全文索引，索引字段包括标题、别名和正文；检索前处理全文查询中的保留字符 | Neo4j 全文索引、Cypher 25 `SEARCH`、参数化查询 | 「早餐厅」能按词法命中，公开检索范围包含公开条目。 |
+| 2.4 | 让全文和向量分别召回，再按排名融合并按片段 ID 去重。开始只取少量候选，之后用样本调优 | Reciprocal Rank Fusion（RRF）；在 `assistant/knowledge.py` 组织两路结果 | 「早上几点能吃饭」能通过语义命中。游客只查公开索引，住客可查两类索引；候选经过酒店与当前版本过滤。 |
+
+开始建立索引前确认当前模型可用。若当前模型不可用且同工作空间提供 `text-embedding-v4`，可将模型改为它并保持 1024 维。[百炼向量接口](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai) · [Neo4j SEARCH](https://neo4j.com/docs/cypher-manual/current/clauses/search/)
+
+## 3 图增强问答与人工审核
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 3.1 | 从检索到的片段定位设施，再沿 `LOCATED_ON`、`HAS_HOURS`、`HAS_POLICY` 等关系扩展一至两跳 | 白名单路径和参数化 Cypher；`assistant/graph_store.py` 返回事实和证据 | 即使最初只命中营业时间，也能扩展出餐厅和楼层。只接收当前酒店、有效版本和当前身份可见的证据。 |
+| 3.2 | 用证据生成答案与引用。核对返回的引用都指向本次实际检索到的片段 | 复用 `GroundedAnswer` 和 `HOTEL_LLM_*` 文字模型设置，后端校验引用；`Assistant.hotel_answer` 接入 | `POST /api/assistant/chat` 返回 `answer` 和 `sources`，可定位到资料标题、版本及片段。 |
+| 3.3 | 给无依据、相互冲突、模型超时和图数据库暂不可达分别配置回退 | 复用 `unanswered`、现有 SQLite 资料检索、审核队列及 `POST /api/assistant/report` | 无依据的问题进入人工审核；住客可上报有误答案；回退只使用当前会话可访问的资料。 |
+| 3.4 | 用同一套问答样本对比词法、向量和图增强三种结果 | 固定问答集与 `unittest`，记录证据命中、引用正确性和耗时 | 至少覆盖多跳、同义表述、游客越权、过期资料和没有答案五类用例。 |
+
+## 4 知识资料发布和失败重试
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 4.1 | 保留现有工作台录入和审核入口。员工发布时记录资料版本和一个待索引任务 | SQLite 同一事务；复用 `/api/admin/assistant/articles` 和审核流程 | 工作台能区分待索引、已生效与失败；失败可重试。 |
+| 4.2 | 按文档和版本执行分片、向量化及图写入。索引可查后切换该文档的生效版本 | 独立入库执行器 `assistant/knowledge_publish.py`；任务键为 `document_id + version`，图写入按同键幂等 | 更新早餐时间后，问答返回新时间与新版来源。旧任务重试时不能覆盖更新版本。 |
+| 4.3 | 验证撤回、权限变更和中途失败 | SQLite 维护发布与撤回状态；检索层校验有效版本与可见范围 | 入库失败时已有有效版本可查；撤回或改为仅住客可见的资料及时从公开问答剔除。 |
+
+## 5 高德旅行数据
+
+后端读取 `HOTEL_AMAP_WEB_KEY`，通过 `assistant/amap.py` 调用高德，再由 `assistant/travel.py` 使用现有缓存策略。提供高德 Key 时，新版西安旅行工具优先选高德。西安范围使用 `HOTEL_CITY`。本地演示酒店名用于展示，路线真测用明确的西安地址、地标或授权位置作为起点。独立的 `HOTEL_TRAVEL_URL` 与 `HOTEL_TRAVEL_KEY` 用于配置现有通用旅行接口。
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 5.1 景点和美食 | 在城市内按关键词查景点、美食和餐馆；规范地点 ID、地址和坐标，并返回同名候选 | 高德 POI 2.0 `/v5/place/text` 限定西安市；有指定地标时解析中心点，再用 `/v5/place/around`；输出 `places[]` | 「找西安钟楼附近的美食」能返回地点候选。少量候选中保留来源；重名时可按 POI ID 选择。 |
+| 5.2 起终点解析 | 将用户给的地点名、POI ID 或经纬度解析为可计算位置。授权设备坐标按标注的坐标系转换一次 | 高德 POI／地理编码、坐标转换；规范坐标为 `GCJ-02`、顺序为 `[经度, 纬度]` | 从明确地标出发可算路；起点模糊或未授权定位时可改用手输地点。 |
+| 5.3 步行和驾车 | 调用路线接口，读取距离、预计时间、步骤和折线，映射到 `map.route` | 高德路径规划 2.0 `/v5/direction/walking`、`/v5/direction/driving`；按接口请求 `cost`、`polyline` | 两种模式都能输出可绘制的折线，显示米、秒和计算时间。无有效路线时返回明确提示。 |
+| 5.4 天气 | 把西安市解析成 `adcode`，查询实况；用户明确问预报时读取预报结果 | 高德行政区查询、`/v3/weather/weatherInfo`；`extensions=base` 为实况，`all` 为预报 | 返回现象、气温和来源时间 `reporttime`。实况与预报在响应中能区分。 |
+| 5.5 道路路况 | 询问道路名或指定区域，再查询交通状态。单独标明数据取得时间 | 高德交通态势 `/v3/traffic/status/road` 或区域查询；现有 `traffic` 工具 | 有效路段返回路况摘要；地址不清、权限不足或上游无数据时有明确提示。 |
+| 5.6 缓存和权限 | 复用在住阈值对应的高低频 TTL，按操作和参数隔离缓存；处理超时、限流、缺数据和客流旧入口 | 现有 `TravelProvider` 缓存策略、`Assistant.travel_answer` 会话校验；旧 `crowd` 分支直接返回提示 | 同一请求命中缓存，失败时旧结果标记 `stale`。游客只用公开天气。旧客流请求不产生高德调用。 |
+
+各工具先通过固定的模拟响应验收。真实验证时分别查一处西安景点、一条实际步行和驾车路线、一份天气、一个实际路段。测试记录保留日期、结果状态和来源。[地点搜索](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [坐标转换](https://lbs.amap.com/api/webservice/guide/api/convert) · [路线规划](https://lbs.amap.com/api/webservice/guide/api/newroute) · [行政区查询](https://lbs.amap.com/api/webservice/guide/api/district) · [天气](https://lbs.amap.com/api/webservice/guide/api/weatherinfo) · [交通态势](https://lbs.amap.com/api/webservice/guide/api/trafficstatus/)
+
+## 6 上传图片、看图查地点和发送照片
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 6.1 | 增加同源图片上传，验证真实图片格式和文件大小，移除 EXIF 后暂存，记录附件归属和过期时间 | `POST /api/assistant/attachments`、`python-multipart`、Pillow；文件在临时目录，元数据用 SQLite；代码落 `assistant/media.py` | JPEG、PNG、WebP 可上传。首版按每张 5 MiB 验收，伪造类型、超限、其他会话或过期附件被拒绝。 |
+| 6.2 | 从对话里的 `attachment_ids` 取出本会话附件。发图片和用户文字给视觉模型，抽取招牌、地标、菜名和可见文字 | 百炼 OpenAI 兼容 `/chat/completions`、`qwen3.8-omni-flash`、Pydantic v2；适配放 `assistant/vision.py` | 有招牌的图片得到结构化检索词；模糊图片提示补信息。模型输出经校验后才成为工具参数。 |
+| 6.3 | 用视觉线索接步骤 5.1，返回地点候选。图片卡片取酒店审核素材或许可可展示的高德 POI 照片 | `places[]`、`media[]`，按 `place_id` 关联；高德可选 `photos` | 上传景点或美食照片能查到可核对的候选；重名让住客选择，无可展示照片时仍显示地点信息。 |
+
+请求内处理供应商流式文本，后端对 H5 仍返回统一 JSON。附件退出本会话、过期或房间会话失效后不能再次用于识图。只把工具所需的照片与问题交给对应接口。[Multipart 解析](https://multipart.fastapiexpert.com/) · [Qwen-Omni 图片输入](https://help.aliyun.com/zh/model-studio/qwen-omni) · [高德照片字段](https://lbs.amap.com/api/webservice/guide/api/newpoisearch)
+
+## 7 Agent 编排与酒店功能转接
+
+| 步骤 | 做什么 | 技术与代码落点 | 交付与验收 |
+| --- | --- | --- | --- |
+| 7.1 | 构建请求状态，接收文本、附件或结构化旅行参数。前置校验入住身份与附件归属 | LangGraph `StateGraph`、Pydantic v2；拟放 `assistant/workflow.py`，服务端会话由既有 `Store.current_stay` 解析 | 同一个入口兼容旧文本请求和新图片请求。结构化字段和封闭的工具名集合可测试。 |
+| 7.2 | 将请求按正文意图或视觉线索分到酒店问题、地点、路线、天气、路况和酒店功能 | 复用 `assistant/agent.py` 的文字规则，再按 LangGraph 条件边选工具；调用结果统一组装 | 「早餐在哪层」走 RAG。「去钟楼怎么走」走路线。传照片并问「在哪」时查地点。无需写工单的查询只读。 |
+| 7.3 | 将反馈和进度导到原业务页面，将客房服务转为草稿；确认时复核入住、房号、草稿版本和是否已提交 | 既有 `navigate`、`draft`、`/api/assistant/drafts/confirm`；复用 SQLite 事务和唯一请求标识 | 「送两条毛巾」先返回草稿，确认后后台只有一条工单，重复确认返回同一工单，过期或取消不产生工单。 |
+| 7.4 | 验证角色边界与工具错误 | LangGraph 分支单测、HTTP 集成测试、模型与地图模拟 | 游客只能查公开酒店信息和城市天气。住客能查完整旅行服务，到期或退房后按游客权限处理。上游错误不影响工单状态。 |
+
+[LangGraph 工作流](https://docs.langchain.com/oss/python/langgraph/workflows-agents) · [Pydantic](https://docs.pydantic.dev/latest/) · [既有接口约定](../AGENT_RAG.md)
+
+## 8 手机 H5 对接与实时地图
+
+| 步骤 | 后端交付 | 前端团队操作与技术 | 共同验收 |
+| --- | --- | --- | --- |
+| 8.1 | 提供可执行的请求样例和响应夹具，兼容已有 `POST /api/assistant/chat` | H5 同源调用接口，区分普通回答、引用、候选和图片卡。上传后使用附件 ID 发消息 | 手机能选图、发送并展示图片来源。现有文字消息照常显示。 |
+| 8.2 | 提供 GCJ-02 标记、路线折线、距离、耗时和数据时间；配置服务端高德安全密钥代理 | 高德地图 JS API 2.0，配置域名白名单和 `serviceHost`；用 `Marker` 与 `Polyline` 渲染 | 用实际 H5 域名加载地图，起终点和路线能对齐，前端可拿到路线步骤。 |
+| 8.3 | 接收明确授权的起点坐标；返回重算结果或提供明确的手输入口 | HTTPS 下浏览器定位监听更新当前位置，离开地图关闭监听；SDK 独立刷新路况图层 | 手机拒绝定位后仍可用手输地址。用户移动时位置标记会更新，操作发起重算后显示新路线。 |
+| 8.4 | 提供前台游客、有效客房和过期客房三类测试会话 | 在微信内置浏览器及系统浏览器扫码，测试确认卡和工单进度 | 游客能看公开信息，住客能确认请求和看进度，退房或到期后降为游客。 |
+
+[高德 JS API 安全代理](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) · [高德实时路况图层](https://lbs.amap.com/api/javascript-api-v2/tutorails/display-a-layer) · [浏览器定位](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition)
+
+### 交给前端的接口字段
+
+| 接口或字段 | 约定 |
+| --- | --- |
+| `POST /api/assistant/attachments` | 新增 `multipart/form-data` 上传，表单字段为 `file`，单次上传一张。返回 `id`、`mime_type`、`expires_at`（Unix 秒）。 |
+| `POST /api/assistant/chat` | 原文字参数 `message` 保留。新增可选 `attachment_ids`，图片问答至少提供文字或一张有效附件。旅行表单的 `travel.kind` 取 `places`、`route`、`weather` 或 `traffic`，按工具传关键词、地点或路线模式。 |
+| `travel.origin` 与 `travel.destination` | 路线起终点可传地点文字、`{ "place_id": "…" }` 或带 `coord_system` 的坐标对象。首期路线模式为 `walking`、`driving`。 |
+| 响应 `kind`、`message`、`sources`、`draft`、`travel` | 沿用现有响应。旅行摘要仍供现有 H5 消息显示；需要起点或同名候选时用 `clarify`。 |
+| 响应 `places[]`、`media[]`、`map` | 地点含 ID、地址和坐标。图片含 URL、替代文本、来源和 `place_id`。地图含坐标系、标记和路线数据。 |
+| `POST /api/assistant/drafts/confirm` | 继续提交 `id`、`version`，由原服务写工单。 |
+
+以下为前端联调用的模拟路线响应，坐标和时间用于验证字段格式。
+
+```json
+{
+  "kind": "travel",
+  "message": "已找到步行路线。",
+  "travel": {
+    "summary": "步行约 4 分钟。",
+    "source": "联调样例",
+    "observed_at": "2026-11-27T14:32:00+08:00",
+    "stale": false
+  },
+  "places": [
+    {"id": "demo:park", "name": "示例公园", "address": "示例地址", "coordinates": [108.95, 34.26], "source": "联调样例"}
+  ],
+  "media": [],
+  "map": {
+    "coord_system": "GCJ-02",
+    "markers": [
+      {"id": "start", "label": "出发点", "coordinates": [108.948, 34.259]},
+      {"id": "demo:park", "label": "示例公园", "coordinates": [108.95, 34.26]}
+    ],
+    "route": {
+      "mode": "walking",
+      "polyline": [[108.948, 34.259], [108.95, 34.26]],
+      "steps": [{"instruction": "沿示例道路步行", "distance_m": 260}],
+      "distance_m": 260,
+      "duration_s": 240,
+      "computed_at": "2026-11-27T14:32:00+08:00",
+      "source": "联调样例"
+    }
+  }
+}
+```
+
+## 9 回归与交付
+
+| 步骤 | 做什么 | 所用技术 | 验收 |
+| --- | --- | --- | --- |
+| 9.1 | 完成当前步骤后跑对应单测，再跑已有全量后端回归 | `lang_env`，`unittest`，临时 SQLite，模拟 Neo4j、模型和高德响应 | 现有配置、会话权限、资料审核、草稿确认和缓存测试通过。新增失败路径可复现。 |
+| 9.2 | 对真实环境逐项联调，分别记录只读连接、真实服务凭据和手机实测状态 | Neo4j Query、已配置的百炼和高德 API、实际 HTTPS H5 手机入口 | 每项记录测试输入类型、成功或失败、来源和日期。截图及日志省去密码、Key、精确定位和私人图片。 |
+| 9.3 | 把本轮实际实现和测试结果写入变更记录，并用 Git 留存对应提交 | [CHANGELOG](../CHANGELOG.md)、私有 GitHub 仓库 | 文档、接口样例和实现对应同一版本，待联调事项能定位到独立编号。 |
+
+在按 [项目运行说明](../README.md#本地运行) 激活环境后执行：
+
+```powershell
+& $hotelPython -m unittest discover -s tests -v
+```
+
+## 配置填写和软件操作
+
+从根目录的 `.env` 按功能组填写，公开默认值和键名见 [配置模板](../.env.example)。现有文字模型继续使用 `HOTEL_LLM_*`。按对应功能的步骤验证这些配置。Neo4j 的本机连接已通过只读查询验证，模型、高德和 H5 代理按各阶段分别联调。
 
 | 功能 | 要填写的值 |
 | --- | --- |
@@ -36,7 +197,7 @@
 
 视觉使用当前控制台可见的 `qwen3.8-omni-flash`。它接收图片并以文本回答，可提取地标和招牌等可供 POI 搜索的线索。`qwen-image-2.1-pro` 和 `qwen-image-2.1-turbo` 用于图像生成或编辑。旅行图片卡片继续使用许可可展示的实拍素材。 [Qwen-Omni](https://help.aliyun.com/zh/model-studio/omni/) · [图像生成与编辑](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference)
 
-`HOTEL_BAILIAN_BASE_URL` 使用与 API Key 同地域、同工作空间的 OpenAI 兼容基础地址。北京工作空间示例为 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，模型适配器选用 `/chat/completions` 与 `/embeddings`。开始建索引前，在百炼模型广场单独确认向量模型。`qwen3.7-text-embedding-flash` 是当前配置，若工作空间提供 `text-embedding-v4`，可以将 `HOTEL_EMBEDDING_MODEL` 填为后者，维度保持 1024。 [百炼接入指南](https://help.aliyun.com/zh/model-studio/more-tools) · [向量接口与维度](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai)
+`HOTEL_BAILIAN_BASE_URL` 使用与 API Key 同地域、同工作空间的 OpenAI 兼容基础地址。北京工作空间示例为 `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，模型适配器选用 `/chat/completions` 与 `/embeddings`。开始建索引前，在百炼模型广场单独确认向量模型。`qwen3.7-text-embedding-flash` 是模板默认值，若工作空间提供 `text-embedding-v4`，可以将 `HOTEL_EMBEDDING_MODEL` 填为后者，维度保持 1024。 [百炼接入指南](https://help.aliyun.com/zh/model-studio/more-tools) · [向量接口与维度](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai)
 
 ### 申请高德 Key 与部署地图代理
 
@@ -47,142 +208,3 @@
 3. **前端联调**。部署负责人按高德文档配置反向代理，代理在服务端加上安全密钥。代理可访问后，将完整地址（例如 `https://hotel.example.com/_AMapService`）填入 `HOTEL_AMAP_JS_PROXY_URL`，由前端在加载地图 SDK 前设置为 `serviceHost`。手机 H5 用 HTTPS 获取定位权限。 [高德安全密钥代理](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) · [浏览器定位](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition)
 
 上述设置是图谱、视觉和高德适配器的联调输入。Neo4j 实例、模型账号权限和地图代理需各自验证后才能验收完整链路。
-
-## 图增强 RAG
-
-### 知识图谱与数据更新
-
-首版用酒店审核的早餐、楼层设施、服务说明和入住规则建图。实体和关系可先从后台录入或结构化清单导入，经核对后发布。
-
-```text
-Hotel   ──HAS_FACILITY──→ Facility ──LOCATED_ON──→ Floor
-Hotel   ──HAS_POLICY────→ Policy
-Facility ──HAS_HOURS────→ ServiceHours
-Document ──HAS_CHUNK────→ Chunk ──MENTIONS─────→ Facility / Policy / ServiceHours
-```
-
-- `Document` 保存资料来源、版本、发布时间和可见范围。片段和关系保留证据引用，回答可以追溯到具体段落。使用稳定的实体 ID 归并「餐厅」「全日制餐厅」等别名。
-- SQLite 保留文员提交的资料、审核结果和待索引版本。发布后由入库任务更新 Neo4j。新版本的节点、关系与索引准备好后再切换生效版本，以便失败重试和回退。
-- 图谱存经过审核的酒店知识。入住身份、工单、用户上传的照片和定位数据按各自的业务边界处理。天气、路况和景区客流走有时间戳的工具接口。
-
-### 检索与作答流程
-
-1. 后端从会话确定酒店和可见范围，先用实体名称、别名和全文检索召回，再用向量找语义相近的片段。按排名融合，保留有限数量的相关候选。
-2. 从候选设施或规则沿白名单关系扩展一至两跳。用参数化 Cypher，并在检索和关系扩展时校验酒店、有效版本与可见范围。送入模型的每条证据都应通过权限校验。
-3. 整理证据并返回来源。比如「早餐在哪一层、几点结束」要同时找到餐厅的楼层与营业时段，再引用相应条目。证据缺失或冲突时进入人工审核，沿用现有的未答出和纠错流程。
-
-用同一份酒店问答样本比较当前检索、向量检索和图增强检索。优先观察多跳问题的证据召回、引用正确率、权限隔离和延迟。模型或向量维度变更时，用新索引完整重建并验证后切换。 [Neo4j 混合检索与图遍历](https://neo4j.com/docs/neo4j-graphrag-python/current/user_guide_rag.html)
-
-## 多模态 Agent
-
-### 图片输入与图文输出
-
-| 场景 | 后端任务 | 前端任务 |
-| --- | --- | --- |
-| 住客上传景点、菜单或美食图 | 校验属于当前会话的图片附件，用视觉模型提取招牌、菜名、地标等候选。结合酒店城市查 POI。对模糊图或多个同名地点返回候选，由住客选定。 | 上传、预览、发送照片，展示地点候选和选择结果。 |
-| 助手发送景点或美食图片 | 从酒店审核的素材或许可可展示的 POI 图片取得媒体卡片，返回图片、来源与对应 POI。照片缺失时可显示地点文字信息。 | 渲染媒体卡片、来源、图片加载失败状态和地图入口。 |
-| 住宿服务转接 | 将意图交给现有客房业务，接到服务请求时生成草稿。用入住会话、草稿 ID 和版本核验确认，再统一写入工单。 | 打开目标功能页或展示二次确认卡，提交用户的明确确认。 |
-
-图片建议先走同源上传，用会话内附件 ID 关联消息。首期限制 JPEG、PNG、WebP，按实际文件内容检查类型与大小，移除 EXIF 并设置暂存有效期。酒店资料检索与旅行工具分别处理可见范围和对外传输的数据。高德 POI 接口可返回 `photos`，交付前需按所用服务许可核对展示范围。 [高德 POI 图片字段](https://lbs.amap.com/api/webservice/guide/api/newpoisearch)
-
-### 工具与授权边界
-
-LangGraph 按「校验会话 → 图片理解或文字分流 → 选择工具 → 结果校验 → 组装响应」编排。首期工具覆盖酒店检索、POI 搜索、路线规划、天气查询和服务草稿。模型输出用 Pydantic 校验，业务后端负责按身份执行工具。游客可查公开酒店信息和城市天气。完整路线、交通和客流沿用住客权限。工单的确认与去重继续由现有 SQLite 业务服务完成。 [LangGraph 工作流](https://docs.langchain.com/oss/python/langgraph/workflows-agents)
-
-## 实时地图与路线
-
-- **路线数据由后端取得。** 将目的地解析为唯一 POI，起点可选酒店、手输地点或用户授权的当前位置。后端调用高德路径规划，首批验收步行和驾车，返回折线、步骤、距离和预计耗时。公交在明确覆盖城市后加入。 [高德路径规划 2.0](https://lbs.amap.com/api/webservice/guide/api/newroute)
-- **地图由 H5 实时绘制。** 前端绘制 POI、起终点和路线折线。H5 通过 HTTPS 部署。授权定位后，通过位置监听更新标记，离开页面时停止监听。路况图层由地图 SDK 独立刷新，路线由用户或前端在符合条件时请求重算。拒绝定位时，可用酒店或手输地点作起点。 [定位监听](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition) · [高德实时交通图层](https://lbs.amap.com/api/javascript-api-v2/tutorails/display-a-layer)
-- **坐标保持同一标准。** 响应声明 `GCJ-02`，顺序为经度、纬度。设备上报 WGS84 坐标时在明确的接入边界转换一次。只有规划或重算所需的位置进入后端请求。 [高德坐标转换示例](https://lbs.amap.com/demo/list/js-api-v2)
-- **区分数据时间和计算时间。** 路线显示计算时间，外部天气或客流显示可用的观测时间。沿用在住规模调节缓存频率的设计。景区客流需要覆盖当前景区且有授权的数据源。上游暂不可用时可显示按规则保留的旧结果和时间。
-
-## 前后端接口草案
-
-沿用已有 `POST /api/assistant/chat` 及 `kind`、`message`、`sources`、`draft` 键。新增能力使用可选字段，以便原文字界面继续调用。完整基础契约见 [现有接口约定](../AGENT_RAG.md)。
-
-| 接口或字段 | 拟用结构 |
-| --- | --- |
-| `POST /api/assistant/attachments` | `multipart/form-data` 上传图片。返回 `id`、`mime_type`、`expires_at`。 |
-| `POST /api/assistant/chat` | 接收 `message`、可选 `attachment_ids` 和 `travel`。至少提供文字或一张有效图片。结构化路线请求的 `travel` 可提供 `kind`、`origin`、`destination`、`mode`。手输地点和坐标输入分别校验。 |
-| 响应 `media[]` 与 `places[]` | 图片项包含 `url`、`alt`、`source`、`place_id`。地点项包含 `id`、`name`、`address`、`coordinates` 和 `source`。同名候选共用 `clarify` 结果，确认后传地点 ID。 |
-| 响应 `map` | 包含 `coord_system`、`markers[]` 和可选 `route`。路线含 `mode`、`polyline`、`steps[]`、`distance_m`、`duration_s`、`computed_at` 和 `source`。 |
-| `POST /api/assistant/drafts/confirm` | 继续使用既有 `id` 和 `version` 提交，不因输入有图片而改变确认逻辑。 |
-
-路线参数先支持 `walking` 和 `driving`。起终点可用原有地点字符串，也可传 `{ "place_id": "…" }` 或 `{ "coordinates": [经度, 纬度], "coord_system": "GCJ-02" }`。以下是联调用的模拟响应。
-
-```json
-{
-  "kind": "travel",
-  "message": "已找到步行路线。",
-  "places": [
-    {
-      "id": "demo:park",
-      "name": "示例公园",
-      "address": "示例地址",
-      "coordinates": [
-        120.102,
-        30.201
-      ],
-      "source": "联调示例"
-    }
-  ],
-  "media": [],
-  "map": {
-    "coord_system": "GCJ-02",
-    "markers": [
-      {
-        "id": "start",
-        "label": "酒店",
-        "coordinates": [
-          120.1,
-          30.2
-        ]
-      },
-      {
-        "id": "demo:park",
-        "label": "示例公园",
-        "coordinates": [
-          120.102,
-          30.201
-        ]
-      }
-    ],
-    "route": {
-      "mode": "walking",
-      "polyline": [
-        [
-          120.1,
-          30.2
-        ],
-        [
-          120.102,
-          30.201
-        ]
-      ],
-      "steps": [
-        {
-          "instruction": "沿示例道路步行",
-          "distance_m": 260
-        }
-      ],
-      "distance_m": 260,
-      "duration_s": 240,
-      "computed_at": "2026-11-27T14:32:00+08:00",
-      "source": "联调示例"
-    }
-  }
-}
-```
-
-浏览器拿到的地点、图片和路线均为结构化展示数据。模型密钥、Neo4j 密码、高德 Web 服务 Key 和 JS API 安全密钥保留在服务端配置。H5 使用受域名约束的 JS API Key 和安全密钥代理。集成时按实际服务域名调整应用的内容安全策略。 [高德 JS API 安全密钥](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode)
-
-## 实现顺序与验收
-
-| 阶段 | 交付与验收 |
-| --- | --- |
-| 图增强问答 | 用早餐、楼层和入住规则搭出小图谱。多跳问题能检索到对应关系及来源，资料更新后生效，游客检索无法获取住客资料。 |
-| 图片理解与地点查询 | 上传一张有招牌的图片，返回可核对的 POI 和来源。图不清或同名地点时可选候选。有授权素材的地点可返回照片卡。 |
-| 路线与地图联调 | 从酒店到选定 POI 取得实际路线。前端能绘制折线和地点标记，定位拒绝时仍可用酒店或手输起点。用真实设备验证定位刷新和同一坐标系。 |
-| 业务回归 | 文本问答、会话权限、服务草稿二次确认和重复确认通过原回归。用模拟外部工具验证超时、配额限制和旧数据提示。 |
-
-首期交付以单酒店、一个城市和一批已审核知识条目为起点。酒店地区、模型账号权限、图片来源许可和客流覆盖情况在外部服务联调前确定。
