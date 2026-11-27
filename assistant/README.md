@@ -26,6 +26,16 @@ assistant/
 
 完整请求字段、资料审核和旅行供应商约定见 [Agent 与 RAG 对接文档](../AGENT_RAG.md)。H5、扫码和酒店工作台有自己的运行说明，见 [项目 README](../README.md)。
 
+## 验证 Neo4j Python 连接
+
+在激活 `lang_env`、安装项目依赖并设置 `PYTHONPATH` 后，从项目根目录执行。
+
+```powershell
+& $hotelPython -m assistant.graph_store
+```
+
+返回 `ok = 1` 即通过。命令读取 `.env` 中的 Neo4j 配置。
+
 ## 后端开发与验证
 
 在项目根目录使用已有的 Conda `lang_env`，按 [运行说明](../README.md#本地运行) 设置 `$hotelPython` 和 `PYTHONPATH`。先运行分流单测，再用 HTTP 集成测试验证权限、草稿确认、知识审核和旅行缓存。
