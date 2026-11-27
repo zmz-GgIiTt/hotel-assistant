@@ -1,17 +1,20 @@
-"""Agent routing, confirmation drafts, and the staff knowledge review queue."""
+"""Assistant orchestration, confirmation drafts, and the staff knowledge review queue."""
 
-import re
 import secrets
 
+from assistant.agent import route_intent
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
 from assistant.travel import TRAVEL_LABELS, TravelProvider
 from backend.store import CATALOG, Problem, integer, now, text
 
 
-SERVICE_WORDS = {"towels": ("毛巾", "浴巾"), "water": ("饮用水", "矿泉水", "瓶水", "送水"), "cleaning": ("清洁", "打扫")}
-CHINESE_NUMBERS = dict(zip("一二三四五六七八九十", range(1, 11)))
-CHINESE_NUMBERS["两"] = 2
-ROUTE_WORDS = ("路线", "怎么走", "怎么去", "导航", "规划", "路怎么")
+NAVIGATION_MESSAGES = {
+    "feedback": "可以打开反馈页填写并提交。",
+    "requests": "可以打开服务进度查看分配和处理节点。",
+    "request": "可以打开服务请求页选择项目。",
+}
+
+
 class Assistant:
     def __init__(self, store, demo=False, travel=None):
         self.store = store
@@ -65,26 +68,17 @@ class Assistant:
                 raise Problem(400, "未知的旅行查询类型")
             return self.travel_answer(kind, structured, token, guest)
 
-        if any(word in question for word in ("反馈", "投诉", "提意见")):
-            return self.transfer("feedback", "可以打开反馈页填写并提交。", guest)
-        if any(word in question for word in ("工单", "服务进度", "请求进度")):
-            return self.transfer("requests", "可以打开服务进度查看分配和处理节点。", guest)
-
-        service = next((name for name, words in SERVICE_WORDS.items() if any(word in question for word in words)), None)
-        asks_service = any(word in question for word in ("送", "打扫", "帮", "给", "我需要", "我想要", "请求", "安排"))
-        if service and asks_service:
+        intent = route_intent(question)
+        if intent.kind == "navigate":
+            return self.transfer(intent.target, NAVIGATION_MESSAGES[intent.target], guest)
+        if intent.kind == "draft":
             if not guest:
                 return self.transfer("request", "", False)
-            quantity = self.quantity(question)
-            if not 1 <= quantity <= 10:
+            if not 1 <= intent.fields["quantity"] <= 10:
                 return {"kind": "message", "message": "一次可提交 1 至 10 件。请告诉我要申请的数量。"}
-            return self.new_draft(token, {"service": service, "quantity": quantity, "note": ""})
-        if any(word in question for word in ("客房服务", "服务请求", "叫服务")):
-            return self.transfer("request", "可以打开服务请求页选择项目。", guest)
-
-        kind, travel_fields = self.travel_intent(question)
-        if kind:
-            return self.travel_answer(kind, travel_fields, token, guest)
+            return self.new_draft(token, intent.fields)
+        if intent.kind == "travel":
+            return self.travel_answer(intent.target, intent.fields, token, guest)
         return self.hotel_answer(question, token, stay)
 
     @staticmethod
@@ -92,39 +86,6 @@ class Assistant:
         if not guest:
             return {"kind": "restricted", "message": "此功能仅向住客开放，请扫描有效客房码。"}
         return {"kind": "navigate", "message": message, "target": target}
-
-    @staticmethod
-    def quantity(message):
-        match = re.search(r"(\d+|[一二三四五六七八九十两零]{1,3})\s*(?:条|瓶|份|次|个)", message)
-        if not match:
-            return 1
-        amount = match.group(1)
-        if amount.isascii() and amount.isdigit():
-            return int(amount)
-        return CHINESE_NUMBERS.get(amount, 0)
-
-    @staticmethod
-    def travel_intent(question):
-        if any(word in question for word in ROUTE_WORDS):
-            labels = re.search(
-                r"(?:从|由)(.+?)(?:到|去|至)(.+?)(?:的?路线|怎么走|怎么去|导航|[？?！，。]|$)", question
-            )
-            if labels:
-                return "route", {"origin": labels.group(1), "destination": labels.group(2)}
-            destination = re.search(
-                r"(?:去|到)(.+?)(?:的?路线|怎么走|怎么去|导航|[？?！，。]|$)", question
-            )
-            leading = re.match(r"(.+?)(?:怎么走|怎么去)", question)
-            location = destination or leading
-            return "route", {"destination": location.group(1)} if location else {}
-        if any(word in question for word in ("客流", "人多吗", "拥挤", "排队")):
-            place = re.match(r"(?:查询|看看|问下)?(.+?)(?:的?客流|人多吗|拥挤|排队)", question)
-            return "crowd", {"destination": place.group(1)} if place else {}
-        if any(word in question for word in ("交通", "堵车", "路况", "拥堵")):
-            return "traffic", {}
-        if any(word in question for word in ("天气", "气温", "下雨", "温度", "降雨")):
-            return "weather", {}
-        return None, {}
 
     def travel_answer(self, kind, fields, token, guest):
         if kind != "weather" and not guest:
