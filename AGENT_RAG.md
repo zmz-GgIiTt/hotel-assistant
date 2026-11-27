@@ -117,3 +117,17 @@ WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记�
 ```
 
 默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。缓存考虑查询类别、城市、地点参数、路线方式和天气模式。缓存过期后由新查询触发刷新。同一查询的并发请求合并上游刷新。上游暂时失败且有上次成功结果时返回该结果，并设置 `travel.stale=true`。游客可查询酒店城市天气和公开酒店问答，其他旅行数据需有效入住。
+
+## H5 联调样例
+
+在项目根目录使用现有 `lang_env`。沿用 [本地运行](README.md#本地运行) 的 `$hotelPython` 与 `PYTHONPATH` 设置，在一个终端启动带有效演示入住的服务，另一个终端执行请求脚本。
+
+```powershell
+& $hotelPython -m assistant.examples.h5_smoke --url http://127.0.0.1:8000
+```
+
+默认使用演示客房 305，逐项验证游客权限、酒店问答、入住、路线和退出。加 `--image` 及本地示例图片路径可验证上传和识图，图片适合使用带明显地标文字的演示素材。脚本从站点根地址访问 API 并为本轮维护一个独立会话。
+
+[H5 响应夹具](assistant/examples/h5_responses.json) 包含游客、住客、无效客房码、问答引用、上传、图片地点、路线和草稿。夹具的照片 URL 用于验证图片缺失时的显示，真实服务可返回高德照片。
+
+手机地图联调使用实际 HTTPS H5 地址及其高德代理。部署后将 `https://<实际H5地址>/_AMapService` 设为 `HOTEL_AMAP_JS_PROXY_URL`，前端在加载高德 JS API 前用该值设置 `serviceHost`。代理使用服务端的 `HOTEL_AMAP_JS_SECURITY_CODE`。页面需在定位授权后获取坐标，按 `[经度, 纬度]` 以 `WGS84` 发起算路，再用结果的 GCJ-02 折线绘制。拒绝定位时可用手输地标。[高德 JS API 安全代理](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) · [浏览器定位](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition)

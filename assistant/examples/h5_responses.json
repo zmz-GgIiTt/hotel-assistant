@@ -1,0 +1,155 @@
+{
+  "visitor": {
+    "role": "visitor",
+    "demo": true
+  },
+  "guest": {
+    "role": "guest",
+    "demo": true,
+    "room": "305",
+    "stay_id": 1,
+    "expires_at": 1795795200
+  },
+  "expired_room": {
+    "role": "visitor"
+  },
+  "hotel_answer": {
+    "kind": "answer",
+    "message": "全日制餐厅位于酒店一层。\n\n全日制餐厅的早餐供应时间为 07:00 至 10:00。",
+    "reply_id": null,
+    "sources": [
+      {
+        "chunk_id": "facilities:1:1",
+        "title": "餐厅楼层",
+        "document_id": "facilities",
+        "document": "设施导览（演示）",
+        "version": 1,
+        "updated_at": 1795741200
+      },
+      {
+        "chunk_id": "facilities:1:2",
+        "title": "早餐营业时段",
+        "document_id": "facilities",
+        "document": "设施导览（演示）",
+        "version": 1,
+        "updated_at": 1795741200
+      }
+    ]
+  },
+  "upload": {
+    "id": "AAAAAAAAAAAAAAAAAAAAAAAA",
+    "mime_type": "image/jpeg",
+    "expires_at": 1795758300
+  },
+  "image_lookup": {
+    "kind": "travel",
+    "message": "根据图片线索找到一个演示地点。",
+    "travel": {
+      "summary": "找到演示钟楼。",
+      "source": "联调样例",
+      "observed_at": "2026-11-27T14:30:00+08:00",
+      "stale": false
+    },
+    "places": [
+      {
+        "id": "demo-bell-tower",
+        "name": "钟楼（演示）",
+        "address": "演示地址",
+        "coordinates": [
+          108.947029,
+          34.259479
+        ],
+        "source": "联调样例"
+      }
+    ],
+    "media": [
+      {
+        "url": "https://example.invalid/fixture.jpg",
+        "alt": "钟楼（演示）",
+        "source": "联调样例",
+        "place_id": "demo-bell-tower"
+      }
+    ],
+    "map": {
+      "coord_system": "GCJ-02",
+      "markers": [
+        {
+          "id": "demo-bell-tower",
+          "label": "钟楼（演示）",
+          "coordinates": [
+            108.947029,
+            34.259479
+          ]
+        }
+      ]
+    }
+  },
+  "route": {
+    "kind": "travel",
+    "message": "已找到演示步行路线。",
+    "travel": {
+      "summary": "步行约 4 分钟。",
+      "source": "联调样例",
+      "observed_at": "2026-11-27T14:32:00+08:00",
+      "stale": false
+    },
+    "map": {
+      "coord_system": "GCJ-02",
+      "markers": [
+        {
+          "id": "start",
+          "label": "起点",
+          "coordinates": [
+            108.948,
+            34.259
+          ]
+        },
+        {
+          "id": "end",
+          "label": "终点",
+          "coordinates": [
+            108.95,
+            34.26
+          ]
+        }
+      ],
+      "route": {
+        "mode": "walking",
+        "polyline": [
+          [
+            108.948,
+            34.259
+          ],
+          [
+            108.95,
+            34.26
+          ]
+        ],
+        "steps": [
+          {
+            "instruction": "沿示例道路步行",
+            "distance_m": 260
+          }
+        ],
+        "distance_m": 260,
+        "duration_s": 240,
+        "computed_at": "2026-11-27T14:32:00+08:00",
+        "source": "联调样例"
+      }
+    }
+  },
+  "draft": {
+    "kind": "draft",
+    "message": "请确认将以下服务请求转达酒店。",
+    "draft": {
+      "id": "mock-draft",
+      "service": "towels",
+      "title": "补送毛巾",
+      "quantity": 2,
+      "note": "",
+      "room": "305",
+      "version": 1,
+      "expires_at": 1795758600
+    }
+  }
+}

@@ -56,6 +56,8 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 
 助手代码骨架和后端验证方式见 [助手开发 README](assistant/README.md)，现有接口见 [Agent 与 RAG](AGENT_RAG.md)，逐项开发顺序与验收见 [实施手册](assistant/TECHNICAL_DESIGN.md)。真实酒店的预订接口、旅行数据服务和可选生成模型由部署方提供配置。
 
+手机端接入可直接使用 [H5 联调样例](AGENT_RAG.md#h5-联调样例) 运行接口验证并取得模拟响应。
+
 ## 技术与验证
 
 - 住客端和工作台使用 HTML、CSS 和 JavaScript。Python 提供同源 HTTP API，SQLite 保存入住、工单、反馈和助手资料。二维码由服务器生成 SVG。
