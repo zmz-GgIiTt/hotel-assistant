@@ -46,6 +46,19 @@ assistant/
 
 演示酒店的数据标识为 `demo-xian`。重复导入同一版资料后应仍有 13 个节点和 14 条关系，早餐演示答案为一层、07:00 至 10:00。
 
+## 验证混合检索
+
+先完成演示资料入库，再用项目配置向量化片段、建索引和查询。
+
+```powershell
+& $hotelPython -m assistant.graph_search --index-demo
+& $hotelPython -m assistant.graph_search --search '早餐厅' --lexical-only
+& $hotelPython -m assistant.graph_search --search '早上几点能吃饭'
+& $hotelPython -m assistant.graph_search --search '客房网络' --resident --lexical-only
+```
+
+第一个命令会向百炼发送尚未向量化的演示资料。后续同模型同维度重复运行会复用已有向量。未加 `--resident` 的检索只访问公开索引。
+
 ## 后端开发与验证
 
 在项目根目录使用已有的 Conda `lang_env`，按 [运行说明](../README.md#本地运行) 设置 `$hotelPython` 和 `PYTHONPATH`。先运行分流单测，再用 HTTP 集成测试验证权限、草稿确认、知识审核和旅行缓存。
@@ -61,4 +74,4 @@ assistant/
 
 ## 本阶段的范围
 
-以规则分流、SQLite 资料检索和可选的生成模型作为可运行基线。实施手册的 1.1 至 1.4 已完成，下一步是 2.1 验证向量模型。前端可用手册中的模拟响应联调。
+以规则分流、SQLite 资料检索和可选的生成模型作为可运行基线。实施手册的步骤 1 和 2 已完成，下一步是把图关系与来源接到问答入口。前端可用手册中的模拟响应联调。

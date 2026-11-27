@@ -1,0 +1,201 @@
+"""Build the active Neo4j text indexes and search their permitted candidates."""
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+from neo4j import RoutingControl
+
+from assistant.embeddings import MAX_BATCH, EmbeddingError, EmbeddingsClient
+from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
+from backend.config import load_local_config
+
+
+LABELS = {"public": "PublicChunk", "resident": "ResidentChunk"}
+SCOPE = """
+    MATCH (document:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->(chunk:Chunk)
+    WHERE chunk.hotel_id = $hotel_id AND chunk.visibility = document.visibility
+"""
+RESULT = """
+    MATCH (document:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->(chunk)
+    WHERE chunk.hotel_id = $hotel_id AND chunk.visibility = $visibility
+      AND document.visibility = $visibility
+    RETURN chunk.chunk_id AS chunk_id, chunk.title AS title, chunk.content AS content,
+           chunk.visibility AS visibility, document.document_id AS document_id,
+           document.title AS document, document.version AS version,
+           toString(document.published_at) AS updated_at, score
+    ORDER BY score DESC, chunk_id
+"""
+
+
+def fuse_rankings(rankings, limit):
+    scores = {}
+    candidates = {}
+    for results in rankings:
+        seen = set()
+        for rank, row in enumerate(results, start=1):
+            chunk_id = row["chunk_id"]
+            if chunk_id in seen:
+                continue
+            seen.add(chunk_id)
+            candidates.setdefault(chunk_id, dict(row))
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (60 + rank)
+    ordered = sorted(scores, key=lambda key: (-scores[key], key))
+    return [{**candidates[key], "score": scores[key]} for key in ordered[:limit]]
+
+
+def lucene_phrase(text):
+    # Treat punctuation and reserved operators in the user message as literal text.
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+class GraphSearch:
+    def __init__(self, store, embeddings, hotel_id):
+        self.store = store
+        self.embeddings = embeddings
+        self.hotel_id = hotel_id
+        signature = f"{embeddings.model}\0{embeddings.dimensions}".encode("utf-8")
+        self.revision = hashlib.sha256(signature).hexdigest()[:16]
+        self.property = f"embedding_{self.revision}"
+
+    def _index_name(self, visibility, *, vector):
+        if vector:
+            return f"hotel_{visibility}_chunk_vector_{self.revision}"
+        return f"hotel_{visibility}_chunk_text"
+
+    def _write(self, query, parameters=None):
+        return self.store.run(query, parameters, routing=RoutingControl.WRITE)
+
+    def _pending(self):
+        return self.store.run(
+            SCOPE + """
+            AND chunk[$property] IS NULL
+            RETURN DISTINCT chunk.chunk_id AS chunk_id, chunk.content AS content
+            ORDER BY chunk_id
+            """,
+            {"hotel_id": self.hotel_id, "property": self.property},
+        )
+
+    def _build_indexes(self):
+        indexes = []
+        for visibility, label in LABELS.items():
+            self._write(
+                SCOPE + f" AND chunk.visibility = $visibility SET chunk:{label}",
+                {"hotel_id": self.hotel_id, "visibility": visibility},
+            )
+            lexical_index = self._index_name(visibility, vector=False)
+            self._write(f"""
+                CREATE FULLTEXT INDEX {lexical_index} IF NOT EXISTS
+                FOR (chunk:{label}) ON EACH [chunk.title, chunk.aliases, chunk.content]
+                OPTIONS {{indexConfig: {{`fulltext.analyzer`: "cjk"}}}}
+            """)
+            vector_index = self._index_name(visibility, vector=True)
+            self._write(
+                f"""
+                CREATE VECTOR INDEX {vector_index} IF NOT EXISTS
+                FOR (chunk:{label}) ON chunk.{self.property} WITH [chunk.hotel_id]
+                OPTIONS {{indexConfig: {{`vector.dimensions`: $dimensions,
+                                        `vector.similarity_function`: "cosine"}}}}
+                """,
+                {"dimensions": self.embeddings.dimensions},
+            )
+            indexes.extend((lexical_index, vector_index))
+        for name in indexes:
+            self.store.run("CALL db.awaitIndex($name, 20)", {"name": name})
+        return indexes
+
+    def build(self):
+        pending = self._pending()
+        for start in range(0, len(pending), MAX_BATCH):
+            batch = pending[start:start + MAX_BATCH]
+            vectors = self.embeddings.embed([row["content"] for row in batch])
+            rows = [{"id": row["chunk_id"], "content": row["content"], "vector": vector}
+                    for row, vector in zip(batch, vectors, strict=True)]
+            result = self._write(
+                "UNWIND $rows AS row\n" + SCOPE + """
+                AND chunk.chunk_id = row.id AND chunk.content = row.content
+                SET chunk[$property] = row.vector
+                RETURN count(DISTINCT chunk) AS updated
+                """,
+                {"hotel_id": self.hotel_id, "property": self.property, "rows": rows},
+            )
+            if result[0]["updated"] != len(rows):
+                raise GraphStoreError("资料在索引期间发生变化，请重新运行索引。")
+        indexes = self._build_indexes()
+        activated = self._write(
+            SCOPE + """
+            WITH count(DISTINCT chunk) AS total,
+                 count(DISTINCT CASE WHEN chunk[$property] IS NOT NULL THEN chunk END) AS indexed
+            WHERE total > 0 AND total = indexed
+            MATCH (hotel:Hotel {hotel_id: $hotel_id})
+            SET hotel.embedding_revision = $revision, hotel.embedding_model = $model,
+                hotel.embedding_dimensions = $dimensions
+            RETURN total
+            """,
+            {"hotel_id": self.hotel_id, "property": self.property, "revision": self.revision,
+             "model": self.embeddings.model, "dimensions": self.embeddings.dimensions},
+        )
+        if not activated:
+            raise GraphStoreError("没有可用资料，或部分资料未完成向量化。")
+        return {"embedded": len(pending), "total": activated[0]["total"], "indexes_online": indexes}
+
+    def _search_index(self, visibility, value, *, vector):
+        index_name = self._index_name(visibility, vector=vector)
+        index_type = "VECTOR" if vector else "FULLTEXT"
+        indexed_scope = " WHERE chunk.hotel_id = $hotel_id" if vector else ""
+        return self.store.run(
+            f"""
+            CYPHER 25
+            MATCH (chunk)
+            SEARCH chunk IN ({index_type} INDEX {index_name} FOR $value{indexed_scope} LIMIT 20)
+            SCORE AS score
+            """ + RESULT,
+            {"value": value, "visibility": visibility, "hotel_id": self.hotel_id},
+        )
+
+    def retrieve(self, question, *, resident=False, vector=True, limit=6):
+        question = question.strip()
+        if not question:
+            return []
+        roles = ["public", "resident"] if resident else ["public"]
+        ranked = [self._search_index(role, lucene_phrase(question), vector=False) for role in roles]
+        if vector:
+            active = self.store.run(
+                "MATCH (hotel:Hotel {hotel_id: $hotel_id}) RETURN hotel.embedding_revision AS revision",
+                {"hotel_id": self.hotel_id},
+            )
+            if not active or active[0]["revision"] != self.revision:
+                raise GraphStoreError("当前向量模型尚未完成索引，请先执行索引命令。")
+            embedding = self.embeddings.embed([question])[0]
+            ranked.extend(self._search_index(role, embedding, vector=True) for role in roles)
+        return fuse_rankings(ranked, limit)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="演示图谱向量与全文检索")
+    actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--index-demo", action="store_true")
+    actions.add_argument("--search", metavar="TEXT")
+    parser.add_argument("--resident", action="store_true")
+    parser.add_argument("--lexical-only", action="store_true")
+    args = parser.parse_args()
+    load_local_config(Path(__file__).resolve().parents[1] / ".env")
+    try:
+        embeddings = EmbeddingsClient.from_environment()
+        with GraphStore.from_environment() as store:
+            search = GraphSearch(store, embeddings, DEMO_HOTEL_ID)
+            if args.index_demo:
+                result = search.build()
+            else:
+                result = search.retrieve(args.search, resident=args.resident, vector=not args.lexical_only)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    except (EmbeddingError, GraphStoreError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -57,7 +57,7 @@ class GraphStore:
     def __exit__(self, exc_type, exc_value, traceback):
         self.driver.close()
 
-    def _run(self, query, parameters=None, *, routing=RoutingControl.READ):
+    def run(self, query, parameters=None, *, routing=RoutingControl.READ):
         try:
             result = self.driver.execute_query(
                 query, parameters_=parameters, database_=self.database, routing_=routing
@@ -76,7 +76,7 @@ class GraphStore:
         return result.records
 
     def check_connection(self):
-        records = self._run("RETURN 1 AS ok")
+        records = self.run("RETURN 1 AS ok")
         if len(records) != 1 or records[0].get("ok") != 1:
             raise GraphStoreError("Neo4j 连接检查返回了意外结果。")
 
@@ -84,24 +84,24 @@ class GraphStore:
         script = (GRAPH_DIRECTORY / "001_schema.cypher").read_text(encoding="utf-8")
         statements = [item.strip() for item in script.split(";") if item.strip()]
         for statement in statements:
-            self._run(statement, routing=RoutingControl.WRITE)
+            self.run(statement, routing=RoutingControl.WRITE)
         return len(statements)
 
     def import_demo(self):
         fixture = json.loads((GRAPH_DIRECTORY / "hotel_demo.json").read_text(encoding="utf-8"))
         self.initialize_schema()
         statement = (GRAPH_DIRECTORY / "import_demo.cypher").read_text(encoding="utf-8")
-        records = self._run(statement, fixture, routing=RoutingControl.WRITE)
+        records = self.run(statement, fixture, routing=RoutingControl.WRITE)
         if len(records) != 1 or records[0].get("hotel_id") != DEMO_HOTEL_ID:
             raise GraphStoreError("演示图未导入，目标酒店 ID 已用于其他数据。")
 
     def verify_demo(self):
         statement = (GRAPH_DIRECTORY / "verify_demo.cypher").read_text(encoding="utf-8")
         parameters = {"hotel_id": DEMO_HOTEL_ID, "facility_id": "breakfast-restaurant"}
-        records = self._run(statement, parameters)
+        records = self.run(statement, parameters)
         if len(records) != 1 or len(records[0]["sources"]) != 2:
             raise GraphStoreError("演示图缺少早餐事实或来源，请先导入演示资料。")
-        counts = self._run(
+        counts = self.run(
             """
             MATCH (node {hotel_id: $hotel_id})
             WITH count(node) AS nodes
