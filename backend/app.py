@@ -1,0 +1,227 @@
+"""Run the local hotel guest portal and staff API."""
+
+import argparse
+import hmac
+import json
+import os
+import traceback
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEMO_CODE = "demo-room-305"
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/admin": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+}
+
+
+class HotelServer(ThreadingHTTPServer):
+    def __init__(self, address, db_path, admin_key, demo=False):
+        self.store = Store(db_path)
+        self.admin_key = admin_key
+        self.demo = demo
+        self.secure_cookie = os.environ.get("HOTEL_SECURE_COOKIE") == "1"
+        if demo:
+            self.store.seed_demo(DEMO_CODE)
+        super().__init__(address, Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        # Entry credentials and query strings are omitted from server logs.
+        pass
+
+    def send_payload(self, payload, content_type, status=200, cookie=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; form-action 'self'")
+        if cookie is not None:
+            header = f"hotel_session={cookie}; Path=/; HttpOnly; SameSite=Strict"
+            if not cookie:
+                header += "; Max-Age=0"
+            if self.server.secure_cookie:
+                header += "; Secure"
+            self.send_header("Set-Cookie", header)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def json(self, value, status=200, cookie=None):
+        payload = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        self.send_payload(payload, "application/json; charset=utf-8", status, cookie)
+
+    def body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise Problem(415, "请发送 JSON 请求")
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= size <= 16_384:
+                raise Problem(413, "请求正文大小有误")
+            data = json.loads(self.rfile.read(size))
+        except (ValueError, UnicodeError):
+            raise Problem(400, "JSON 格式有误") from None
+        if not isinstance(data, dict):
+            raise Problem(400, "请求正文须为 JSON 对象")
+        return data
+
+    def session_token(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        session = cookies.get("hotel_session")
+        return session.value if session else None
+
+    def check_admin(self):
+        expected = f"Bearer {self.server.admin_key}".encode()
+        provided = self.headers.get("Authorization", "").encode()
+        if not hmac.compare_digest(provided, expected):
+            raise Problem(401, "请输入工作台访问密钥")
+
+    def do_GET(self):
+        self.dispatch(False)
+
+    def do_POST(self):
+        self.dispatch(True)
+
+    def dispatch(self, write):
+        try:
+            path = urlsplit(self.path).path
+            if not write and path in STATIC:
+                file_name, content_type = STATIC[path]
+                self.send_payload((ROOT / "frontend" / file_name).read_bytes(), content_type)
+            elif path.startswith("/api/admin/"):
+                self.check_admin()
+                self.admin(path, write)
+            elif path.startswith("/api/"):
+                self.guest(path, write)
+            else:
+                raise Problem(404, "未找到页面")
+        except Problem as error:
+            self.json({"error": str(error)}, error.status)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            traceback.print_exc()
+            self.json({"error": "服务器暂时无法处理请求"}, 500)
+
+    def guest(self, path, write):
+        store = self.server.store
+        token = self.session_token()
+        if path == "/api/session" and write:
+            code = text(self.body(), "code", 128, optional=True)
+            store.close_session(token)
+            new_token = store.exchange(code)
+            self.json({"role": "guest" if new_token else "visitor"}, cookie=new_token or "")
+            return
+        if path == "/api/session" and not write:
+            with store.connection() as db:
+                stay = store.current_stay(db, token)
+                value = {"role": "visitor", "demo": self.server.demo}
+                if stay is not None:
+                    value.update(role="guest", room=stay["room"], expires_at=stay["expires_at"])
+            self.json(value)
+            return
+        if path == "/api/catalog" and not write:
+            self.json({"services": CATALOG, "stages": STAGES})
+            return
+        if path == "/api/requests":
+            data = self.body() if write else None
+            with store.connection(write=write) as db:
+                stay = store.current_stay(db, token, required=True)
+                if write:
+                    details = store.validate_request(data)
+                    key = text(data, "key", 80)
+                    result = store.add_request(db, stay, details, "page", f"page:{key}")
+                else:
+                    result = store.list_requests(db, stay["id"])
+            self.json(result, 201 if write else 200)
+            return
+        if path == "/api/feedback" and write:
+            message = text(self.body(), "content", 600)
+            with store.connection(write=True) as db:
+                stay = store.current_stay(db, token, required=True)
+                receipt = store.add_feedback(db, stay, message)
+            self.json(receipt, 201)
+            return
+        raise Problem(404, "未找到接口")
+
+    def admin(self, path, write):
+        store = self.server.store
+        if path == "/api/admin/overview" and not write:
+            with store.connection() as db:
+                requests = store.list_requests(db)
+            self.json({
+                "requests": requests, "stays": store.list_stays(),
+                "feedback": store.list_feedback(), "teams": TEAMS, "stages": STAGES,
+            })
+            return
+        if path == "/api/admin/stays" and write:
+            data = self.body()
+            room = text(data, "room", 24)
+            reference = text(data, "booking_ref", 80)
+            self.json(store.create_stay(room, reference, integer(data, "hours", 1, 720)), 201)
+            return
+        if path == "/api/admin/stays/end" and write:
+            store.end_stay(integer(self.body(), "id", 1, 2**53 - 1))
+            self.json({"ok": True})
+            return
+        if path == "/api/admin/requests/advance" and write:
+            data = self.body()
+            store.advance_request(
+                integer(data, "id", 1, 2**53 - 1),
+                integer(data, "stage", 1, len(STAGES) - 1),
+                text(data, "team", 20, optional=True),
+            )
+            self.json({"ok": True})
+            return
+        if path == "/api/admin/qr" and write:
+            value = text(self.body(), "url", 512)
+            parsed = urlsplit(value)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise Problem(400, "请输入完整的扫码链接")
+            try:
+                import qrcode
+                from qrcode.image.svg import SvgPathFillImage
+            except ImportError:
+                raise Problem(503, "二维码组件还未安装，可先复制扫码链接") from None
+            image = qrcode.make(value, image_factory=SvgPathFillImage)
+            self.send_payload(image.to_string(), "image/svg+xml")
+            return
+        raise Problem(404, "未找到接口")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="酒店助手 H5")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    parser.add_argument("--db", default=ROOT / "data" / "hotel.sqlite3", type=Path)
+    parser.add_argument("--demo", action="store_true")
+    args = parser.parse_args()
+    admin_key = os.environ.get("HOTEL_ADMIN_KEY")
+    if not admin_key and args.demo and args.host == "127.0.0.1":
+        admin_key = "hotel-demo"
+    if not admin_key:
+        parser.error("请设置 HOTEL_ADMIN_KEY，或在本机用 --demo 运行")
+    with HotelServer((args.host, args.port), args.db, admin_key, args.demo) as server:
+        print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
