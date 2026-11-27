@@ -33,5 +33,10 @@ class ConfigTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             load_local_config(example)
             self.assertEqual(set(os.environ), set(HOTEL_ENV_KEYS))
-            for key in ("HOTEL_ADMIN_KEY", "HOTEL_LLM_KEY", "HOTEL_TRAVEL_KEY"):
+            for key in (
+                "HOTEL_ADMIN_KEY", "HOTEL_LLM_KEY", "HOTEL_TRAVEL_KEY",
+                "HOTEL_NEO4J_PASSWORD", "HOTEL_BAILIAN_API_KEY", "HOTEL_AMAP_WEB_KEY",
+                "HOTEL_AMAP_JS_KEY", "HOTEL_AMAP_JS_SECURITY_CODE",
+            ):
                 self.assertEqual(os.environ[key], "")
+            self.assertEqual(os.environ["HOTEL_EMBEDDING_DIMENSIONS"], "1024")

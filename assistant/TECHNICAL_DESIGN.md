@@ -14,6 +14,17 @@
 
 本地最短准备路径是启动一个 Neo4j Desktop 实例，用 Query 跑 `RETURN 1`，再接 Python 驱动。现有 Navicat 继续管理业务库。这个阶段的图、全文和向量索引由 Neo4j 一起提供。
 
+## 配置填写
+
+从根目录的 `.env` 按功能组填写，公开默认值和键名见 [配置模板](../.env.example)。现有文字模型继续使用 `HOTEL_LLM_*`。下列新设置留作后续适配器接入。
+
+| 功能 | 要填写的值 |
+| --- | --- |
+| Neo4j | `HOTEL_NEO4J_PASSWORD` 填本机实例的密码。若实例的地址、用户名或库名不同，修改同组对应的默认值。 |
+| 百炼视觉与向量 | `HOTEL_BAILIAN_BASE_URL` 填业务空间的 OpenAI 兼容 Base URL，`HOTEL_BAILIAN_API_KEY` 填该空间的密钥。视觉模型和向量模型已给出默认值。维度与 Neo4j 索引设为同一数值。 [百炼兼容接口](https://help.aliyun.com/zh/model-studio/more-tools) · [向量接口](https://help.aliyun.com/zh/model-studio/embedding-interfaces-compatible-with-openai) |
+| 高德地点和路线 | `HOTEL_AMAP_WEB_KEY` 填 Web 服务 Key。复用 `HOTEL_CITY` 和 `HOTEL_ORIGIN` 指定酒店所在城市和默认起点。 |
+| H5 实时地图 | `HOTEL_AMAP_JS_KEY` 填为 H5 域名申请的 JS API Key，`HOTEL_AMAP_JS_SECURITY_CODE` 由服务端代理使用。`HOTEL_AMAP_JS_PROXY_URL` 填前端传给 `serviceHost` 的代理地址。 [高德安全配置](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode) |
+
 ## 图增强 RAG
 
 ### 知识图谱与数据更新
