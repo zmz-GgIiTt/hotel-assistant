@@ -23,7 +23,7 @@
 | `POST /api/admin/assistant/reviews` | 记录审核结果，传 `id` 以及 `resolution`（`updated` 或 `ignored`）。 |
 | `POST /api/admin/assistant/travel-policy` | 修改策略，传 `threshold`、`high_seconds`、`low_seconds`。 |
 
-自然语言的规则分流由 `assistant/agent.py` 负责。权限和工具调度由 `assistant/service.py` 处理。反馈和服务进度返回相应功能页。补送用品等请求生成 10 分钟内有效的草稿，配送房号来自当前入住会话。修改后必须确认新版本。取消、过期或其他入住的草稿都无法创建工单。
+`assistant/workflow.py` 以 Pydantic 校验聊天入口，在 LangGraph 中按文字意图、结构化工具名或图片输入选择受控节点。`assistant/agent.py` 提取文字参数，`assistant/service.py` 执行业务权限校验和查询。反馈和服务进度返回相应功能页。补送用品等请求生成 10 分钟内有效的草稿，配送房号来自当前入住会话。修改后必须确认新版本。取消、过期或其他入住的草稿都无法创建工单。
 
 如需接入原项目，可让前端保持同样的请求和响应结构，把这里的入住校验、服务目录和工单写入替换为酒店原系统的实现。
 
@@ -71,7 +71,7 @@
 
 ### 图片识别和照片卡片
 
-住客使用 `POST /api/assistant/attachments` 上传单张静态 JPEG、PNG 或 WebP，每张最多 5 MiB 和 2400 万像素。服务器校验图片实际格式、应用拍摄方向、清除元数据并转为 JPEG。响应含 `id`、`mime_type` 和 `expires_at`（Unix 秒）。附件最多保留 15 分钟，且受本次入住和原上传会话限制。每次入住可暂存 8 张图片。
+住客使用 `POST /api/assistant/attachments` 上传单张静态 JPEG、PNG 或 WebP，每张最多 5 MiB 和 2400 万像素。服务器校验图片实际格式、应用拍摄方向、清除元数据并转为 JPEG。响应含 `id`、`mime_type` 和 `expires_at`（Unix 秒）。附件有效期最多 15 分钟，且受本次入住和原上传会话限制。后台每分钟清理一次失效附件。每次入住可暂存 8 张图片。
 
 在 `POST /api/assistant/chat` 提交 `attachment_ids` 数组，每条消息最多使用 3 张当前会话的附件，可附 `message` 补充要求。例如 `{"message":"图里的招牌在哪","attachment_ids":["附件ID"]}`。地标或菜品线索经百炼识图后用于高德地点搜索。图片结果为待核对的候选，缺少线索时返回 `clarify`。选中候选后可以用 `place_id` 发起独立路线请求。
 

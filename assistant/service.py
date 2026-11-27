@@ -2,23 +2,16 @@
 
 import secrets
 
-from assistant.agent import route_intent
 from assistant.amap import COORD_SYSTEMS, PLACE_TYPES, POI_ID, ROUTE_MODES, place_category
 from assistant.graph_answer import GraphAnswer
 from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
 from assistant.knowledge_publish import KnowledgePublisher
 from assistant.media import AttachmentStore
-from assistant.travel import TRAVEL_LABELS, TravelProvider
+from assistant.travel import TravelProvider
 from assistant.vision import VisionClient, VisionError
+from assistant.workflow import ChatWorkflow
 from backend.store import CATALOG, Problem, integer, now, text
-
-
-NAVIGATION_MESSAGES = {
-    "feedback": "可以打开反馈页填写并提交。",
-    "requests": "可以打开服务进度查看分配和处理节点。",
-    "request": "可以打开服务请求页选择项目。",
-}
 
 
 def travel_point(fields, name):
@@ -86,43 +79,12 @@ class Assistant:
                     [(*article, now()) for article in DEMO_ARTICLES],
                 )
         self.publisher = KnowledgePublisher(store, graph_search, demo)
+        self.workflow = ChatWorkflow(self)
 
     def chat(self, data, token):
-        attachments = data.get("attachment_ids", [])
-        if not isinstance(attachments, list):
-            raise Problem(400, "attachment_ids 须为数组")
-        question = text(data, "message", 500, optional=bool(attachments))
-        structured = data.get("travel")
-        if structured is not None and not isinstance(structured, dict):
-            raise Problem(400, "旅行查询格式有误")
-        if attachments:
-            if structured is not None:
-                raise Problem(400, "识图与结构化旅行查询请分开发送")
-            return self.image_answer(question, token, attachments)
-        with self.store.connection() as db:
-            stay = self.store.current_stay(db, token)
-        guest = stay is not None
-        if structured is not None:
-            kind = text(structured, "kind", 20)
-            if kind not in TRAVEL_LABELS:
-                raise Problem(400, "未知的旅行查询类型")
-            return self.travel_answer(kind, structured, token, guest)
+        return self.workflow.respond(data, token)
 
-        intent = route_intent(question)
-        if intent.kind == "navigate":
-            return self.transfer(intent.target, NAVIGATION_MESSAGES[intent.target], guest)
-        if intent.kind == "draft":
-            if not guest:
-                return self.transfer("request", "", False)
-            if not 1 <= intent.fields["quantity"] <= 10:
-                return {"kind": "message", "message": "一次可提交 1 至 10 件。请告诉我要申请的数量。"}
-            return self.new_draft(token, intent.fields)
-        if intent.kind == "travel":
-            return self.travel_answer(intent.target, intent.fields, token, guest)
-        return self.hotel_answer(question, token, stay)
-
-    def image_answer(self, question, token, attachments):
-        images = self.media.resolve(token, attachments)
+    def image_answer(self, question, token, images):
         try:
             hints = self.vision.inspect(question, images)
         except VisionError:

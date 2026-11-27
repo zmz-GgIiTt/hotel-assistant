@@ -134,6 +134,16 @@ class HotelTest(unittest.TestCase):
         self.request("/api/admin/stays/end", {"id": stay["id"]}, admin=True)
         self.request("/api/assistant/drafts/confirm", {"id": last["id"], "version": last["version"]}, status=403)
 
+    def test_agent_rejects_unknown_tool_and_conflicting_inputs(self):
+        assistant = self.server.assistant
+        with patch.object(assistant.travel, "query") as travel, patch.object(assistant.vision, "inspect") as inspect:
+            self.request("/api/assistant/chat", {"message": "查询", "travel": {"kind": "draft"}}, status=400)
+            self.request("/api/assistant/chat", {
+                "message": "查询", "attachment_ids": ["a" * 24], "travel": {"kind": "weather"},
+            }, status=400)
+            travel.assert_not_called()
+            inspect.assert_not_called()
+
     def test_hotel_answers_and_manual_review(self):
         question = {"message": "请问早餐几点开始？"}
         item = {"title": "酒店早餐", "keywords": "早餐 早饭 餐厅", "content": "早餐从 07:00 开始。", "visibility": "public"}

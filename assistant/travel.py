@@ -12,9 +12,6 @@ from urllib.request import Request, urlopen
 from assistant.amap import AMapClient, AMapError
 
 
-TRAVEL_LABELS = {"weather": "天气", "traffic": "交通", "crowd": "景点客流", "route": "路线", "places": "地点"}
-
-
 class TravelProvider:
     def __init__(self):
         self.url = os.environ.get("HOTEL_TRAVEL_URL", "")

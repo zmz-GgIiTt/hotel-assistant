@@ -6,7 +6,8 @@
 
 ```text
 assistant/
-├── agent.py       # 意图分流、服务数量和旅行参数提取
+├── workflow.py    # LangGraph 入口、会话上下文与工具路由
+├── agent.py       # 文字意图、服务数量和旅行参数提取
 ├── service.py     # 助手入口、权限校验、草稿确认与后台审核
 ├── knowledge.py   # SQLite 资料检索、文字模型和引用校验
 ├── graph_store.py # Neo4j 连接与受控证据扩展
@@ -20,7 +21,7 @@ assistant/
 └── README.md      # 助手开发说明
 ```
 
-`backend/app.py` 接收 HTTP 请求，调用 `Assistant.chat(data, token)`。结构化旅行表单传入 `travel` 字段后直接查询对应工具，自然语言消息由 `agent.py` 分类。路由模块只生成意图和参数。会话权限、资料可见范围、工单提交和外部调用由 `service.py` 执行。
+`backend/app.py` 接收 HTTP 请求，调用 `Assistant.chat(data, token)`。`workflow.py` 校验请求与当前会话，之后按请求类型和 `agent.py` 的文字意图选择工具。受控节点调用 `service.py` 的酒店问答、旅行查询、图片识别、业务导航和草稿接口。
 
 ## 对接约定
 
@@ -93,4 +94,4 @@ assistant/
 
 ## 本阶段的范围
 
-步骤 1 至 6 已在本机接口和实际供应商环境验收。图片请求返回与候选地点关联的照片。旅行接口可以返回高德地点、GCJ-02 起终点和路线折线、天气时间、道路和区域路况。验收用公开地标和演示会话，前端字段见 [Agent 与 RAG 对接文档](../AGENT_RAG.md#高德路线天气和路况)。
+步骤 1 至 7 已在本机接口和实际供应商环境验收。图片请求返回与候选地点关联的照片。旅行接口可以返回高德地点、GCJ-02 起终点和路线折线、天气时间、道路和区域路况。验收用公开地标和演示会话，前端字段见 [Agent 与 RAG 对接文档](../AGENT_RAG.md#高德路线天气和路况)。
