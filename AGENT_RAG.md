@@ -68,13 +68,36 @@
 
 后端使用 `HOTEL_AMAP_WEB_KEY` 和 `HOTEL_CITY`。出现 `10009` 时，在高德控制台复制平台为「Web服务」的 Key 并更新本地配置。真实接口资格以高德返回为准。[高德地点接口](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [高德状态码](https://lbs.amap.com/api/webservice/guide/tools/info/)
 
+### 高德路线、天气和路况
+
+请求均通过 `POST /api/assistant/chat`，`message` 保留。住客也可发送自然语言「从西安钟楼步行到西安鼓楼的路线」。
+
+```json
+{
+  "message": "从西安钟楼步行到西安鼓楼的路线",
+  "travel": {
+    "kind": "route",
+    "mode": "walking",
+    "origin": "西安钟楼",
+    "destination": "西安鼓楼"
+  }
+}
+```
+
+| 工具 | 输入 | 返回 |
+| --- | --- | --- |
+| `route` | `mode` 为 `walking` 或 `driving`，默认步行。`origin`、`destination` 支持地名、门牌地址、`{"place_id":"…"}` 或 `{"coord_system":"WGS84","coordinates":[108.94,34.26]}`。客户端已转换的坐标标 `GCJ-02`。省略起点时使用准确的 `HOTEL_ORIGIN`。 | `map.markers` 与 `map.route`。后者包含 `mode`、`polyline`、`steps`、`distance_m`、`duration_s`、`computed_at`、`source`。候选地点不唯一时返回 `kind=clarify`、`places[]` 和需要补充的 `select_field`。 |
+| `weather` | `forecast` 是布尔值，默认 `false`。自然语言中「明天」「预报」等词触发预报。 | `travel.weather.mode` 为 `live` 或 `forecast`，分别含当前气温及现象或天气预报列表。`travel.observed_at` 取高德 `reporttime`。 |
+| `traffic` | 填 `road`，例如「南大街」，或用 `near` 指定周边地标、POI ID 或坐标。 | `travel.traffic` 含查询范围、路况状态和 `fetched_at`，时间为高德数据取得时间。 |
+| `crowd` | 兼容旧调用。 | 返回「景区实时客流暂未开放」，直接在本机处理。 |
+
+WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记、折线均按 `[经度, 纬度]` 返回 GCJ-02。演示酒店名用于页面展示，路线需选公开地标、准确地址或授权位置。[高德坐标转换](https://lbs.amap.com/api/webservice/guide/api/convert) · [高德路线](https://lbs.amap.com/api/webservice/guide/api/newroute) · [高德天气](https://lbs.amap.com/api/webservice/guide/api/weatherinfo) · [高德路况](https://lbs.amap.com/api/webservice/guide/api/trafficstatus/)
+
 ### 通用旅行适配器
 
-路线、天气和路况仍可调用既有通用 HTTP 适配器，直连高德的步骤见 [实施手册](assistant/TECHNICAL_DESIGN.md#5-高德旅行数据)。景区实时客流暂缓，旧协议仍可见 `kind=crowd`。
+未配置高德 Web 服务 Key 时，兼容文本地点的旧路线、实况天气和道路查询。`HOTEL_TRAVEL_URL` 配置旧接口，`HOTEL_TRAVEL_KEY` 可提供 Bearer 密钥。查询参数保留 `kind`、`city`、`destination`、`origin`。
 
-在根目录 `.env` 中配置 `HOTEL_TRAVEL_URL`、`HOTEL_CITY`，按需配置 `HOTEL_ORIGIN` 和 `HOTEL_TRAVEL_KEY`。旅行工具对该 URL 发起 GET，携带查询参数 `kind`（`weather`、`traffic`、`crowd` 或 `route`）、`city`、`destination`、`origin`。配置了密钥时使用 Bearer 头。
-
-上游返回如下结构。路线供应商需把实际路线节点整理到 `summary`。天气、交通和客流也须注明来源和数据观测时间。
+旧上游返回如下结构。`observed_at` 应包含时区。
 
 ```json
 {
@@ -84,6 +107,4 @@
 }
 ```
 
-默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。缓存按查询类别、城市、起点和目的地分开。页面有新查询且缓存已过期时触发 API 调用，同一查询的并发刷新会合并。上游失败且有历史数据时展示上一次成功结果并标记。游客只开放城市天气和公开酒店问答。路线缺少起点或目的地时先询问。
-
-原型提供可配置的 HTTP 接口和端到端模拟测试。其他高德工具及与旧接口的兼容方式见实施手册。房间身份和预订引用留在业务系统。
+默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。缓存考虑查询类别、城市、地点参数、路线方式和天气模式。缓存过期后由新查询触发刷新。同一查询的并发请求合并上游刷新。上游暂时失败且有上次成功结果时返回该结果，并设置 `travel.stale=true`。游客可查询酒店城市天气和公开酒店问答，其他旅行数据需有效入住。

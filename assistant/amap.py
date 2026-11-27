@@ -1,9 +1,10 @@
 
-"""Call the AMap Web Service API and normalize city-level POI results."""
+"""Call AMap Web Services and normalize data for the hotel travel tools."""
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -18,6 +19,11 @@ CATEGORY_WORDS = {
 }
 PAGE_SIZE = 6
 MAX_RESPONSE = 512_000
+ROUTE_MODES = {"walking": "步行", "driving": "驾车"}
+COORD_SYSTEMS = {"WGS84", "GCJ-02"}
+CHINA_TIME = timezone(timedelta(hours=8))
+GEOCODE_LEVELS = {"道路交叉路口", "兴趣点", "门牌号", "单元号", "公交地铁站点", "门址", "住宅区"}
+MUNICIPALITIES = {"北京", "上海", "天津", "重庆"}
 
 
 class AMapError(ValueError):
@@ -48,6 +54,33 @@ def parse_coordinates(value):
     if -180 <= longitude <= 180 and -90 <= latitude <= 90:
         return [longitude, latitude]
     return None
+
+
+def coordinate_query(coordinates):
+    longitude, latitude = coordinates
+    return f"{longitude:.6f},{latitude:.6f}"
+
+
+def integer_value(value):
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,9}", value):
+        return int(value)
+    return None
+
+
+def fetched_time():
+    return datetime.now(CHINA_TIME).isoformat(timespec="seconds")
+
+
+def weather_time(value):
+    if not isinstance(value, str):
+        raise AMapError()
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        raise AMapError() from None
+    return (stamp if stamp.tzinfo else stamp.replace(tzinfo=CHINA_TIME)).isoformat(timespec="seconds")
 
 
 def city_name(value):
@@ -125,7 +158,7 @@ class AMapClient:
         city_prefix = city_name(city)
 
         def local_name(name):
-            return name.replace(" ", "").removeprefix(city_prefix)
+            return name.replace(" ", "").removeprefix(city if name.startswith(city) else city_prefix)
 
         exact = [place for place in candidates if local_name(place["name"]) == local_name(near)]
         return exact or candidates
@@ -139,13 +172,11 @@ class AMapClient:
         path = "/v5/place/text"
         center = None
         if near:
-            options = self.center_options(city, near)
+            options = self.location_options(city, near, "查询中心")
             if len(options) != 1:
-                message = "请从候选地标中选择周边搜索中心。" if options else "没找到这个地标，请换一个地名。"
-                return {"kind": "clarify", "message": message, "places": options, "select_field": "near"}
+                return self.location_prompt("near", "周边搜索中心", options)
             center = options[0]
-            longitude, latitude = center["coordinates"]
-            parameters.update(location=f"{longitude:.6f},{latitude:.6f}", radius=1500)
+            parameters.update(location=coordinate_query(center["coordinates"]), radius=1500)
             path = "/v5/place/around"
         places = self.pois(city, path, **parameters)
         if not places:
@@ -158,6 +189,199 @@ class AMapClient:
         names = "、".join(place["name"] for place in places[:3])
         return {
             "summary": f"在{area}找到 {len(places)} 个地点，包括{names}。",
-            "source": SOURCE, "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "source": SOURCE, "observed_at": fetched_time(),
             "places": places, "map": {"coord_system": "GCJ-02", "markers": markers},
         }
+
+    def location_options(self, city, value, label):
+        if isinstance(value, dict) and "coordinates" in value:
+            point = value["coordinates"]
+            if value["coord_system"] == "WGS84":
+                data = self.get("/v3/assistant/coordinate/convert", locations=coordinate_query(point), coordsys="gps")
+                point = parse_coordinates(data.get("locations"))
+                if point is None:
+                    raise AMapError()
+            return [{"name": label, "coordinates": point}]
+        if isinstance(value, str) and re.search(r"[0-9０-９]+号", value):
+            precise = self.address_options(city, value)
+            if precise:
+                return precise
+        options = self.center_options(city, value)
+        if options or isinstance(value, dict):
+            return options
+        return self.address_options(city, value)
+
+    def address_options(self, city, address):
+        data = self.get("/v3/geocode/geo", address=address, city=city)
+        rows = data.get("geocodes")
+        if not isinstance(rows, list):
+            raise AMapError()
+        options = {}
+        for row in rows:
+            if not isinstance(row, dict) or not self.in_city({**row, "cityname": row.get("city")}, city):
+                continue
+            point = parse_coordinates(row.get("location"))
+            label = row.get("formatted_address") or address
+            level = row.get("level")
+            if point and isinstance(label, str) and isinstance(level, str) and level in GEOCODE_LEVELS:
+                options.setdefault(tuple(point), {"name": label[:160], "coordinates": point})
+        return list(options.values())
+
+    def query_route(self, city, origin, destination, mode):
+        points = []
+        for field, label, value in (("origin", "起点", origin), ("destination", "终点", destination)):
+            choices = self.location_options(city, value, label)
+            if len(choices) != 1:
+                return self.location_prompt(field, label, choices)
+            points.append(choices[0])
+        start, end = points
+        origin_point = coordinate_query(start["coordinates"])
+        destination_point = coordinate_query(end["coordinates"])
+        if origin_point == destination_point:
+            return {"kind": "clarify", "message": "起点和终点相同，请选择不同地点。", "select_field": "destination"}
+        data = self.get(f"/v5/direction/{mode}", origin=origin_point, destination=destination_point, show_fields="cost,polyline")
+        route = data.get("route")
+        paths = route.get("paths", []) if isinstance(route, dict) else []
+        for path in paths if isinstance(paths, list) else []:
+            mapped = route_details(path, mode)
+            if mapped:
+                break
+        else:
+            return {"message": "高德没有返回可绘制的路线，可以试试其他起终点或出行方式。"}
+        markers = [
+            {"id": key, "label": place["name"], "coordinates": place["coordinates"]}
+            for key, place in (("start", start), ("end", end))
+        ]
+        seconds = mapped["duration_s"]
+        minutes = max(1, (seconds + 30) // 60) if seconds else 0
+        return {
+            "summary": f"从{start['name']}到{end['name']}，{ROUTE_MODES[mode]}约 {minutes} 分钟、{mapped['distance_m']} 米。",
+            "source": SOURCE, "observed_at": mapped["computed_at"],
+            "map": {"coord_system": "GCJ-02", "markers": markers, "route": mapped},
+        }
+
+    @staticmethod
+    def location_prompt(field, label, choices):
+        selectable = [item for item in choices if "id" in item]
+        message = f"请从候选中选择{label}。" if selectable else f"请填写更具体的{label}，例如地标或门牌地址。"
+        return {"kind": "clarify", "message": message, "places": selectable, "select_field": field}
+
+    @lru_cache(maxsize=16)
+    def city_code(self, city):
+        data = self.get("/v3/config/district", keywords=city, subdistrict=0, extensions="base")
+        rows = data.get("districts")
+        if not isinstance(rows, list):
+            raise AMapError()
+        codes = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name = city_name(row.get("name"))
+            code = row.get("adcode")
+            matches = city_name(city) in (name, code, row.get("citycode"))
+            level = row.get("level")
+            if matches and (level == "city" or (level == "province" and name in MUNICIPALITIES)):
+                if isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code):
+                    codes.add(code)
+        if len(codes) != 1:
+            raise AMapError()
+        return codes.pop()
+
+    def query_weather(self, city, forecast):
+        code = self.city_code(city)
+        data = self.get("/v3/weather/weatherInfo", city=code, extensions="all" if forecast else "base")
+        rows = data.get("forecasts" if forecast else "lives")
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            raise AMapError()
+        first = rows[0]
+        when = weather_time(first.get("reporttime"))
+        if forecast:
+            casts = first.get("casts")
+            forecasts = [value for row in casts if (value := forecast_day(row))] if isinstance(casts, list) else []
+            if not forecasts:
+                raise AMapError()
+            parts = [f"{day['date']} 白天{day['day_weather']} {day['day_temperature_c']}℃，夜间{day['night_weather']} {day['night_temperature_c']}℃"
+                     for day in forecasts]
+            summary = f"{city}天气预报。{'。'.join(parts)}。"
+            weather = {"mode": "forecast", "days": forecasts}
+        else:
+            condition = first.get("weather")
+            temperature = integer_value(first.get("temperature"))
+            if not isinstance(condition, str) or not condition or temperature is None:
+                raise AMapError()
+            condition = condition[:30]
+            summary = f"{city}当前{condition}，气温 {temperature}℃。"
+            weather = {"mode": "live", "condition": condition, "temperature_c": temperature}
+        return {"summary": summary, "source": SOURCE, "observed_at": when, "weather": weather}
+
+    def query_traffic(self, city, road, near):
+        if near:
+            choices = self.location_options(city, near, "查询中心")
+            if len(choices) != 1:
+                return self.location_prompt("near", "查询中心", choices)
+            center = choices[0]
+            data = self.get("/v3/traffic/status/circle", location=coordinate_query(center["coordinates"]),
+                            radius=1000, extensions="base")
+            label = f"{center['name']}附近"
+        else:
+            data = self.get("/v3/traffic/status/road", name=road, adcode=self.city_code(city), extensions="base")
+            label = road
+        info = data.get("trafficinfo")
+        description = info.get("description") if isinstance(info, dict) else None
+        evaluation = info.get("evaluation") if isinstance(info, dict) else None
+        status = integer_value(evaluation.get("status")) if isinstance(evaluation, dict) else None
+        if not isinstance(description, str) or not description.strip() or status == 0:
+            raise AMapError()
+        fetched = fetched_time()
+        return {
+            "summary": f"{label}路况。{description.strip()[:1400]}",
+            "source": SOURCE, "observed_at": fetched,
+            "traffic": {"label": label, "status": status, "fetched_at": fetched},
+        }
+
+
+def route_details(path, mode):
+    if not isinstance(path, dict) or not isinstance(path.get("cost"), dict):
+        return None
+    distance = integer_value(path.get("distance"))
+    duration = integer_value(path["cost"].get("duration"))
+    raw_steps = path.get("steps")
+    if distance is None or duration is None or distance < 0 or duration < 0 or not isinstance(raw_steps, list):
+        return None
+    steps, polyline = [], []
+    for step in raw_steps:
+        if not isinstance(step, dict) or not isinstance(step.get("polyline"), str):
+            return None
+        points = [parse_coordinates(value) for value in step["polyline"].split(";")]
+        length = integer_value(step.get("step_distance"))
+        instruction = step.get("instruction")
+        if any(point is None for point in points) or length is None or length < 0 or not isinstance(instruction, str):
+            return None
+        for point in points:
+            if not polyline or point != polyline[-1]:
+                polyline.append(point)
+        steps.append({"instruction": instruction[:300], "distance_m": length})
+    if len(polyline) < 2:
+        return None
+    return {
+        "mode": mode, "polyline": polyline, "steps": steps, "distance_m": distance,
+        "duration_s": duration, "computed_at": fetched_time(), "source": SOURCE,
+    }
+
+
+def forecast_day(row):
+    if not isinstance(row, dict):
+        return None
+    try:
+        day = date.fromisoformat(row.get("date"))
+    except (ValueError, TypeError):
+        return None
+    day_temp = integer_value(row.get("daytemp"))
+    night_temp = integer_value(row.get("nighttemp"))
+    day_weather, night_weather = row.get("dayweather"), row.get("nightweather")
+    if day_temp is None or night_temp is None or not all(isinstance(v, str) and v for v in (day_weather, night_weather)):
+        return None
+    return {
+        "date": day.isoformat(), "day_weather": day_weather[:30], "night_weather": night_weather[:30],
+        "day_temperature_c": day_temp, "night_temperature_c": night_temp,
+    }

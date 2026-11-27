@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from unittest.mock import Mock, patch
 
-from assistant.amap import AMapClient
+from assistant.amap import AMapClient, AMapError
 from assistant.graph_store import GraphStoreError
 from backend.app import HotelServer
 
@@ -252,6 +252,37 @@ class HotelTest(unittest.TestCase):
             structured = {**message, "travel": {"kind": "places", "keyword": "美食", "near": "西安钟楼"}}
             self.assertEqual(self.request("/api/assistant/chat", structured), reply)
             self.assertEqual(get.call_count, 2)
+
+    def test_amap_cache_separates_modes_and_never_requests_crowd(self):
+        provider = self.server.assistant.travel
+        provider.city = "西安市"
+        provider.amap = AMapClient("fixture-key")
+        route = {"kind": "route", "origin": "钟楼", "destination": "鼓楼"}
+        result = {"summary": "测试路线", "source": "Fixture", "observed_at": "2026-11-27T12:00:00+08:00"}
+
+        def ask(travel):
+            return self.request("/api/assistant/chat", {"message": "测试", "travel": travel})
+
+        with patch.object(provider.amap, "query_route", return_value=result) as query, patch.object(provider, "fetch") as fetch:
+            self.assertEqual(ask(route)["kind"], "restricted")
+            self.assertEqual(ask({"kind": "crowd"})["kind"], "message")
+            self.check_in()
+            self.assertEqual(ask({"kind": "crowd", "destination": "钟楼"})["kind"], "message")
+            fetch.assert_not_called()
+            query.assert_not_called()
+
+        with patch.object(provider.amap, "query_route", return_value=result) as query:
+            with patch("assistant.travel.monotonic", return_value=100):
+                self.assertFalse(ask(route)["travel"]["stale"])
+                self.assertFalse(ask(route)["travel"]["stale"])
+                ask({**route, "mode": "driving"})
+                self.assertEqual([call.args[-1] for call in query.call_args_list], ["walking", "driving"])
+            with patch("assistant.travel.monotonic", return_value=3000):
+                query.side_effect = AMapError("10016")
+                self.assertTrue(ask(route)["travel"]["stale"])
+
+        invalid = {**route, "origin": {"coord_system": "WGS84", "coordinates": [True, 34.26]}}
+        self.request("/api/assistant/chat", {"message": "测试", "travel": invalid}, status=400)
 
     def test_travel_permissions_and_adaptive_cache(self):
         provider = self.server.assistant.travel

@@ -3,7 +3,7 @@
 import secrets
 
 from assistant.agent import route_intent
-from assistant.amap import PLACE_TYPES, POI_ID, place_category
+from assistant.amap import COORD_SYSTEMS, PLACE_TYPES, POI_ID, ROUTE_MODES, place_category
 from assistant.graph_answer import GraphAnswer
 from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
@@ -17,6 +17,29 @@ NAVIGATION_MESSAGES = {
     "requests": "可以打开服务进度查看分配和处理节点。",
     "request": "可以打开服务请求页选择项目。",
 }
+
+
+def travel_point(fields, name):
+    value = fields.get(name, "")
+    if not isinstance(value, dict):
+        return text(fields, name, 80, optional=True)
+    if set(value) == {"place_id"}:
+        poi_id = text(value, "place_id", 48)
+        if not POI_ID.fullmatch(poi_id):
+            raise Problem(400, "地点 ID 格式有误")
+        return {"place_id": poi_id}
+    if set(value) == {"coord_system", "coordinates"}:
+        system, coordinates = value["coord_system"], value["coordinates"]
+        if not isinstance(system, str) or system not in COORD_SYSTEMS:
+            raise Problem(400, "坐标系须为 WGS84 或 GCJ-02")
+        if (
+            not isinstance(coordinates, list) or len(coordinates) != 2
+            or any(type(value) not in (int, float) for value in coordinates)
+            or not (-180 <= coordinates[0] <= 180 and -90 <= coordinates[1] <= 90)
+        ):
+            raise Problem(400, "坐标须为有效的经度和纬度")
+        return {"coord_system": system, "coordinates": [round(float(value), 6) for value in coordinates]}
+    raise Problem(400, "位置须提供地点 ID 或带坐标系的经纬度")
 
 
 class Assistant:
@@ -94,54 +117,71 @@ class Assistant:
         return {"kind": "navigate", "message": message, "target": target}
 
     def travel_answer(self, kind, fields, token, guest):
+        if kind == "crowd":
+            return {"kind": "message", "message": "景区实时客流暂未开放。"}
         if kind != "weather" and not guest:
             return {"kind": "restricted", "message": "游客可查询本地天气及公开酒店信息。其他旅行查询需扫描客房码。"}
+
+        destination, origin = "", ""
+        options = {}
         if kind == "places":
-            return self.place_answer(fields, token)
-        destination = text(fields, "destination", 80, optional=True)
-        origin = text(fields, "origin", 80, optional=True)
-        if kind in ("route", "crowd") and (not destination or destination == "景点"):
-            return {"kind": "clarify", "message": "请填写想去的景点或目的地。", "travel_kind": kind}
-        if kind == "route":
-            origin = origin or self.travel.origin
+            destination = text(fields, "keyword", 80, optional=True)
+            origin = travel_point(fields, "near")
+            category = text(fields, "category", 12, optional=True) or place_category(destination)
+            if category != "any" and category not in PLACE_TYPES:
+                raise Problem(400, "地点分类须为 any、food 或 scenic")
+            if not destination and category == "any":
+                return self.travel_clarify(kind, "请填写地点关键词或选择地点分类。", "keyword")
+            options["category"] = category
+        elif kind == "route":
+            destination = travel_point(fields, "destination")
+            if not destination or destination == "景点":
+                return self.travel_clarify(kind, "请填写想去的景点或目的地。", "destination")
+            origin = travel_point(fields, "origin")
+            default_origin = self.travel.origin
+            if not origin and not default_origin.endswith(("（演示）", "(演示)")):
+                origin = default_origin
             if not origin:
-                return {"kind": "clarify", "message": "请填写路线起点和目的地。", "travel_kind": kind}
-        policy = self.policy()
-        result = self.travel.query(kind, destination, origin, policy["ttl_seconds"])
+                return self.travel_clarify(kind, "请填写路线起点，例如地标或门牌地址，也可以使用授权位置。", "origin")
+            mode = text(fields, "mode", 12, optional=True) or "walking"
+            if mode not in ROUTE_MODES:
+                raise Problem(400, "路线方式须为 walking 或 driving")
+            options["mode"] = mode
+        elif kind == "weather":
+            forecast = fields.get("forecast", False)
+            if type(forecast) is not bool:
+                raise Problem(400, "forecast 须为布尔值")
+            options["forecast"] = forecast
+            if not self.travel.amap.key:
+                destination = text(fields, "destination", 80, optional=True)
+                origin = text(fields, "origin", 80, optional=True)
+        elif kind == "traffic":
+            destination = text(fields, "road", 80, optional=True) or text(fields, "destination", 80, optional=True)
+            origin = travel_point(fields, "near")
+            if self.travel.amap.key and destination and origin:
+                raise Problem(400, "路况查询可指定道路名称或周边地标，请选择一种")
+            if not origin and not self.travel.amap.key:
+                origin = text(fields, "origin", 80, optional=True)
+            if self.travel.amap.key and not (destination or origin):
+                return self.travel_clarify(kind, "请填写要查的道路名称或附近的地标。", "road")
+
+        result = self.travel.query(kind, destination, origin, self.policy()["ttl_seconds"], **options)
         if kind != "weather":
             with self.store.connection() as db:
                 self.store.current_stay(db, token, required=True)
         if "summary" not in result:
-            return {"kind": "message", "message": result["message"]}
-        return {"kind": "travel", "message": result["summary"], "travel": result}
-
-    def place_answer(self, fields, token):
-        keyword = text(fields, "keyword", 80, optional=True)
-        category = text(fields, "category", 12, optional=True) or place_category(keyword)
-        if category != "any" and category not in PLACE_TYPES:
-            raise Problem(400, "地点分类须为 any、food 或 scenic")
-        near = fields.get("near", "")
-        if isinstance(near, dict):
-            poi_id = text(near, "place_id", 48)
-            if not POI_ID.fullmatch(poi_id):
-                raise Problem(400, "地标 ID 格式有误")
-            near = {"place_id": poi_id}
-        else:
-            near = text(fields, "near", 80, optional=True)
-        if not keyword and category == "any":
-            return {"kind": "clarify", "message": "请填写地点关键词或选择地点分类。", "travel_kind": "places"}
-        result = self.travel.query("places", keyword, near, self.policy()["ttl_seconds"], category=category)
-        with self.store.connection() as db:
-            self.store.current_stay(db, token, required=True)
-        if "summary" not in result:
             response = {field: result[field] for field in ("message", "places", "select_field") if field in result}
-            return {"kind": result.get("kind", "message"), "travel_kind": "places", **response}
-        fields = ("summary", "source", "observed_at", "stale")
+            return {"kind": result.get("kind", "message"), "travel_kind": kind, **response}
+        extras = {field: result[field] for field in ("places", "map") if field in result}
         return {
             "kind": "travel", "message": result["summary"],
-            "travel": {field: result[field] for field in fields},
-            "places": result["places"], "map": result["map"],
+            "travel": {field: value for field, value in result.items() if field not in extras},
+            **extras,
         }
+
+    @staticmethod
+    def travel_clarify(kind, message, field):
+        return {"kind": "clarify", "message": message, "travel_kind": kind, "select_field": field}
 
     def hotel_evidence(self, question, resident):
         scope = None

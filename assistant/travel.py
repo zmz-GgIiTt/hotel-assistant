@@ -27,10 +27,20 @@ class TravelProvider:
         self.lock = threading.Lock()
 
     def fetch(self, parameters):
-        if parameters["kind"] == "places":
-            return self.amap.query_places(
-                parameters["city"], parameters["destination"], parameters["origin"], parameters["category"],
-            )
+        kind, city = parameters["kind"], parameters["city"]
+        destination, origin = parameters["destination"], parameters["origin"]
+        if kind == "places":
+            return self.amap.query_places(city, destination, origin, parameters["category"])
+        if self.amap.key:
+            if kind == "route":
+                return self.amap.query_route(city, origin, destination, parameters["mode"])
+            if kind == "weather":
+                return self.amap.query_weather(city, parameters["forecast"])
+            if kind == "traffic":
+                return self.amap.query_traffic(city, destination, origin)
+        return self.fetch_legacy({key: parameters[key] for key in ("kind", "city", "destination", "origin")})
+
+    def fetch_legacy(self, parameters):
         separator = "&" if "?" in self.url else "?"
         headers = {"Accept": "application/json"}
         if self.token:
@@ -52,13 +62,19 @@ class TravelProvider:
             raise ValueError("Travel timestamp must include a timezone")
         return result
 
-    def query(self, kind, destination, origin, ttl, *, category="any"):
-        configured = self.amap.key if kind == "places" else self.url
+    def query(self, kind, destination, origin, ttl, *, category="any", mode="walking", forecast=False):
+        configured = self.amap.key or (self.url if kind != "places" else "")
         if not configured or not self.city:
             return {"message": "酒店尚未接入当地旅行数据，可向前台查询。"}
+        if not self.amap.key and (isinstance(origin, dict) or isinstance(destination, dict) or forecast):
+            return {"message": "当前旅行数据供应商暂不支持此查询方式。"}
         parameters = {"kind": kind, "city": self.city, "destination": destination, "origin": origin}
         if kind == "places":
             parameters["category"] = category
+        elif kind == "route":
+            parameters["mode"] = mode
+        elif kind == "weather":
+            parameters["forecast"] = forecast
         key = json.dumps(parameters, sort_keys=True, ensure_ascii=False)
         started = monotonic()
         with self.lock:
@@ -77,7 +93,7 @@ class TravelProvider:
         try:
             result = self.fetch(parameters)
         except AMapError as error:
-            if error.code == "10009" and not cached:
+            if error.code == "10009" and (not cached or not cached[2]):
                 return {"message": "酒店的高德 Web 服务凭据平台不匹配，请联系前台。"}
             return self.fallback(cached[2] if cached else None)
         except (OSError, ValueError):

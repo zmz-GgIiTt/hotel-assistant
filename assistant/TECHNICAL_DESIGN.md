@@ -2,7 +2,7 @@
 
 首期面向一间演示酒店和西安市，以手机扫码 H5 为验收入口。后端实现酒店服务转接、图增强问答和旅行 Agent；前端团队实现上传、图片卡片、地图和确认卡交互。旅行的地点、美食、路线、天气和道路路况直接用高德。景区实时客流暂缓，现有调用发来 `kind=crowd` 时给出功能暂不开放的提示。
 
-**当前进度**。2026-11-27 已用本地 `.env` 的连接参数，通过 Neo4j Desktop 自带 Cypher Shell 在 `neo4j` 库执行只读查询，返回 `ok = 1`。现有助手保留规则分流、SQLite 资料检索与通用旅行适配器，演示服务可启用图谱问答。步骤 **1.1 至 1.4** 已在本机 Neo4j 验收。Python 驱动探针返回 `ok = 1`，7 条约束重复初始化正常。演示数据连续导入两次均为 13 个节点、14 条关系。早餐查询返回一层、07:00 至 10:00 和两条来源。步骤 **2.1 至 2.4** 已通过本机与百炼联调，4 个片段完成 1024 维向量化，4 个索引上线，重复建索引新增向量为 0。已实测中文别名、同义问法以及公开和住客索引隔离。步骤 **3.1 至 3.4** 已完成，聊天接口可返回多跳证据和版本，游客权限与审核流程已通过本机验收。步骤 **4.1 至 4.3** 已用实际 Neo4j、百炼和工作台接口验收。新版只有在成功索引并切换生效版本后进入问答。步骤 **5.1** 已在真实高德与本机聊天接口验收。下一步执行 **5.2 起终点解析**。
+**当前进度**。2026-11-27 已用本地 `.env` 的连接参数，通过 Neo4j Desktop 自带 Cypher Shell 在 `neo4j` 库执行只读查询，返回 `ok = 1`。现有助手保留规则分流、SQLite 资料检索与通用旅行适配器，演示服务可启用图谱问答。步骤 **1.1 至 1.4** 已在本机 Neo4j 验收。Python 驱动探针返回 `ok = 1`，7 条约束重复初始化正常。演示数据连续导入两次均为 13 个节点、14 条关系。早餐查询返回一层、07:00 至 10:00 和两条来源。步骤 **2.1 至 2.4** 已通过本机与百炼联调，4 个片段完成 1024 维向量化，4 个索引上线，重复建索引新增向量为 0。已实测中文别名、同义问法以及公开和住客索引隔离。步骤 **3.1 至 3.4** 已完成，聊天接口可返回多跳证据和版本，游客权限与审核流程已通过本机验收。步骤 **4.1 至 4.3** 已用实际 Neo4j、百炼和工作台接口验收。新版只有在成功索引并切换生效版本后进入问答。步骤 **5.1 至 5.6** 已在真实高德与本机聊天接口验收。下一步执行 **6 上传图片、看图查地点和发送照片**。
 
 ## 实施顺序
 
@@ -102,7 +102,7 @@ Neo4j 文档 ID 包含 SQLite 来源标识，已有资料在首次启动时登�
 
 步骤 5.1 使用 `/v5/place/text`、`/v5/place/around` 和 `/v5/place/detail`，在现有聊天接口返回地点与地图标记。模拟响应已覆盖西安范围、同名地标二次选择、住客权限和缓存。`lang_env` 下 29 项回归通过。将控制台「Web服务」和「Web端（JS API）」两项 Key 分别对应后端和前端配置后，地点、天气、步行、驾车和道路路况的高德接口探测均成功。真实聊天测试返回两条地标候选，选中钟楼后收到 6 家周边餐饮地点及 GCJ-02 标记。[接口对接样例](../AGENT_RAG.md#高德地点与周边搜索) · [高德错误码](https://lbs.amap.com/api/webservice/guide/tools/info/)
 
-各工具先通过固定的模拟响应验收。真实验证时分别查一处西安景点、一条实际步行和驾车路线、一份天气、一个实际路段。测试记录保留日期、结果状态和来源。[地点搜索](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [坐标转换](https://lbs.amap.com/api/webservice/guide/api/convert) · [路线规划](https://lbs.amap.com/api/webservice/guide/api/newroute) · [行政区查询](https://lbs.amap.com/api/webservice/guide/api/district) · [天气](https://lbs.amap.com/api/webservice/guide/api/weatherinfo) · [交通态势](https://lbs.amap.com/api/webservice/guide/api/trafficstatus/)
+步骤 5.2 至 5.6 验收使用西安钟楼和鼓楼。地名候选和门牌地址均可解析，WGS84 样本转换到 GCJ-02。实测步行 446 米、357 秒，驾车 644 米、174 秒，两种路线分别返回 26 和 49 个折线点。天气实况与 4 天预报均返回高德发布时间，南大街和钟楼附近路况均有结果。模拟用例核对角色、分模式缓存、失败后的旧值和客流停用。测试记录保留日期、结果状态和来源。[地点搜索](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [坐标转换](https://lbs.amap.com/api/webservice/guide/api/convert) · [路线规划](https://lbs.amap.com/api/webservice/guide/api/newroute) · [行政区查询](https://lbs.amap.com/api/webservice/guide/api/district) · [天气](https://lbs.amap.com/api/webservice/guide/api/weatherinfo) · [交通态势](https://lbs.amap.com/api/webservice/guide/api/trafficstatus/)
 
 ## 6 上传图片、看图查地点和发送照片
 
