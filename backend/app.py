@@ -5,11 +5,15 @@ import hmac
 import json
 import os
 import traceback
+from contextlib import ExitStack
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from assistant.embeddings import EmbeddingError, EmbeddingsClient
+from assistant.graph_search import GraphSearch
+from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
 from assistant.service import Assistant
 from backend.config import load_local_config
 from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
@@ -26,9 +30,9 @@ STATIC = {
 
 
 class HotelServer(ThreadingHTTPServer):
-    def __init__(self, address, db_path, admin_key, demo=False):
+    def __init__(self, address, db_path, admin_key, demo=False, *, graph_search=None):
         self.store = Store(db_path)
-        self.assistant = Assistant(self.store, demo)
+        self.assistant = Assistant(self.store, demo, graph_search=graph_search)
         self.admin_key = admin_key
         self.demo = demo
         self.secure_cookie = os.environ.get("HOTEL_SECURE_COOKIE") == "1"
@@ -237,7 +241,10 @@ def main():
     parser.add_argument("--port", default=os.environ.get("HOTEL_PORT") or 8000, type=int)
     parser.add_argument("--db", type=Path)
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--graph-rag", action="store_true", help="使用 Neo4j 演示图谱回答酒店问题")
     args = parser.parse_args()
+    if args.graph_rag and not args.demo:
+        parser.error("--graph-rag 当前用于演示资料，请同时传入 --demo")
     if not 0 <= args.port <= 65_535:
         parser.error("端口须为 0 至 65535 的整数")
     admin_key = os.environ.get("HOTEL_ADMIN_KEY")
@@ -246,7 +253,22 @@ def main():
     if not admin_key:
         parser.error("请设置 HOTEL_ADMIN_KEY，或在本机用 --demo 运行")
     db_path = args.db or ROOT / "data" / ("demo.sqlite3" if args.demo else "hotel.sqlite3")
-    with HotelServer((args.host, args.port), db_path, admin_key, args.demo) as server:
+    with ExitStack() as stack:
+        graph_search = None
+        if args.graph_rag:
+            try:
+                graph = stack.enter_context(GraphStore.from_environment())
+            except GraphStoreError as error:
+                parser.error(str(error))
+            try:
+                embeddings = EmbeddingsClient.from_environment()
+            except EmbeddingError as error:
+                print(f"图谱问答使用全文检索。{error}", flush=True)
+                embeddings = None
+            graph_search = GraphSearch(graph, embeddings, DEMO_HOTEL_ID)
+        server = stack.enter_context(HotelServer(
+            (args.host, args.port), db_path, admin_key, args.demo, graph_search=graph_search,
+        ))
         print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

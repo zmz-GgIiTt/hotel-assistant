@@ -80,6 +80,16 @@ class GraphStore:
         if len(records) != 1 or records[0].get("ok") != 1:
             raise GraphStoreError("Neo4j 连接检查返回了意外结果。")
 
+    def expand_evidence(self, hotel_id, chunk_ids, *, resident):
+        if not chunk_ids:
+            return []
+        statement = (GRAPH_DIRECTORY / "expand_evidence.cypher").read_text(encoding="utf-8")
+        return self.run(statement, {
+            "hotel_id": hotel_id,
+            "chunk_ids": chunk_ids,
+            "visibilities": ["public", "resident"] if resident else ["public"],
+        })
+
     def initialize_schema(self):
         script = (GRAPH_DIRECTORY / "001_schema.cypher").read_text(encoding="utf-8")
         statements = [item.strip() for item in script.split(";") if item.strip()]

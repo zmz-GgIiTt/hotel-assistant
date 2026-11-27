@@ -11,8 +11,9 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from assistant.graph_store import GraphStoreError
 from backend.app import HotelServer
 
 
@@ -148,6 +149,29 @@ class HotelTest(unittest.TestCase):
         new = self.request("/api/assistant/chat", question)
         self.assertIn("06:30", new["message"])
         self.assertEqual(new["sources"][0]["title"], "酒店早餐")
+
+    def test_graph_answer_contract_and_sqlite_fallback(self):
+        answerer = Mock()
+        self.server.assistant.graph_answer = answerer
+        answerer.answer.return_value = ("早餐在一层。", [{
+            "chunk_id": "f:1:1", "title": "餐厅楼层", "document_id": "f", "document": "设施导览",
+            "version": 1, "updated_at": 1795741200,
+        }])
+        message = {"message": "早餐在哪层？"}
+        response = self.request("/api/assistant/chat", message)
+        self.assertEqual(response["kind"], "answer")
+        self.assertEqual(response["sources"][0]["chunk_id"], "f:1:1")
+        answerer.answer.assert_called_with(message["message"], resident=False)
+        self.check_in()
+        response = self.request("/api/assistant/chat", message)
+        answerer.answer.assert_called_with(message["message"], resident=True)
+        self.request("/api/assistant/report", {"reply_id": response["reply_id"]})
+        local_article = {"title": "早餐厅", "keywords": "早餐", "content": "餐厅在二层。", "visibility": "public"}
+        self.request("/api/admin/assistant/articles", local_article, admin=True)
+        answerer.answer.return_value = "", []
+        self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "unanswered")
+        answerer.answer.side_effect = GraphStoreError("fixture")
+        self.assertEqual(self.request("/api/assistant/chat", message)["message"], local_article["content"])
 
     def test_travel_permissions_and_adaptive_cache(self):
         provider = self.server.assistant.travel

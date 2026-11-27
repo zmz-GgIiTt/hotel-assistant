@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -10,10 +11,12 @@ from neo4j import RoutingControl
 
 from assistant.embeddings import MAX_BATCH, EmbeddingError, EmbeddingsClient
 from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
+from assistant.knowledge import matching_score
 from backend.config import load_local_config
 
 
 LABELS = {"public": "PublicChunk", "resident": "ResidentChunk"}
+MIN_VECTOR_SCORE = 0.80
 SCOPE = """
     MATCH (document:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->(chunk:Chunk)
     WHERE chunk.hotel_id = $hotel_id AND chunk.visibility = document.visibility
@@ -25,7 +28,7 @@ RESULT = """
     RETURN chunk.chunk_id AS chunk_id, chunk.title AS title, chunk.content AS content,
            chunk.visibility AS visibility, document.document_id AS document_id,
            document.title AS document, document.version AS version,
-           toString(document.published_at) AS updated_at, score
+           document.published_at.epochSeconds AS updated_at, chunk.aliases AS aliases, score
     ORDER BY score DESC, chunk_id
 """
 
@@ -51,14 +54,28 @@ def lucene_phrase(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def lexical_query(question):
+    terms = []
+    for word in re.findall(r"[\u4e00-\u9fff]+|[A-Za-z0-9]+", question):
+        if "\u4e00" <= word[0] <= "\u9fff":
+            terms.extend(word[index:index + 2] for index in range(len(word) - 1))
+        elif len(word) > 1:
+            terms.append(word)
+    terms = list(dict.fromkeys([question, *terms]))[:25]
+    return " OR ".join(lucene_phrase(term) for term in terms)
+
+
 class GraphSearch:
     def __init__(self, store, embeddings, hotel_id):
         self.store = store
         self.embeddings = embeddings
         self.hotel_id = hotel_id
-        signature = f"{embeddings.model}\0{embeddings.dimensions}".encode("utf-8")
-        self.revision = hashlib.sha256(signature).hexdigest()[:16]
-        self.property = f"embedding_{self.revision}"
+        self.revision = None
+        self.property = None
+        if embeddings:
+            signature = f"{embeddings.model}\0{embeddings.dimensions}".encode("utf-8")
+            self.revision = hashlib.sha256(signature).hexdigest()[:16]
+            self.property = f"embedding_{self.revision}"
 
     def _index_name(self, visibility, *, vector):
         if vector:
@@ -155,21 +172,38 @@ class GraphSearch:
             {"value": value, "visibility": visibility, "hotel_id": self.hotel_id},
         )
 
-    def retrieve(self, question, *, resident=False, vector=True, limit=6):
+    def _vector_rankings(self, question, roles):
+        if not self.embeddings:
+            raise EmbeddingError("向量客户端未配置。")
+        active = self.store.run(
+            "MATCH (hotel:Hotel {hotel_id: $hotel_id}) RETURN hotel.embedding_revision AS revision",
+            {"hotel_id": self.hotel_id},
+        )
+        if not active or active[0]["revision"] != self.revision:
+            raise GraphStoreError("当前向量模型尚未完成索引，请先执行索引命令。")
+        embedding = self.embeddings.embed([question])[0]
+        return [
+            [row for row in self._search_index(role, embedding, vector=True) if row["score"] >= MIN_VECTOR_SCORE]
+            for role in roles
+        ]
+
+    def retrieve(self, question, *, resident=False, vector=True, allow_lexical_only=False, limit=6):
         question = question.strip()
         if not question:
             return []
         roles = ["public", "resident"] if resident else ["public"]
-        ranked = [self._search_index(role, lucene_phrase(question), vector=False) for role in roles]
+        query = lexical_query(question)
+        ranked = [
+            [row for row in self._search_index(role, query, vector=False)
+             if matching_score(question, row["title"], row["aliases"] or [])]
+            for role in roles
+        ]
         if vector:
-            active = self.store.run(
-                "MATCH (hotel:Hotel {hotel_id: $hotel_id}) RETURN hotel.embedding_revision AS revision",
-                {"hotel_id": self.hotel_id},
-            )
-            if not active or active[0]["revision"] != self.revision:
-                raise GraphStoreError("当前向量模型尚未完成索引，请先执行索引命令。")
-            embedding = self.embeddings.embed([question])[0]
-            ranked.extend(self._search_index(role, embedding, vector=True) for role in roles)
+            try:
+                ranked.extend(self._vector_rankings(question, roles))
+            except (EmbeddingError, GraphStoreError):
+                if not allow_lexical_only:
+                    raise
         return fuse_rankings(ranked, limit)
 
 

@@ -50,5 +50,5 @@ class GraphSearchTest(unittest.TestCase):
         self.assertIn("hotel_public_chunk_text", query)
         self.assertNotIn("hotel_resident_chunk_text", query)
         self.assertEqual(params["visibility"], "public")
-        self.assertEqual(params["value"], lucene_phrase('早餐" OR 住客'))
+        self.assertTrue(params["value"].startswith(lucene_phrase('早餐" OR 住客') + " OR "))
         embeddings.embed.assert_not_called()

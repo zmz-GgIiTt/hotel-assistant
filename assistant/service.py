@@ -3,6 +3,8 @@
 import secrets
 
 from assistant.agent import route_intent
+from assistant.graph_answer import GraphAnswer
+from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
 from assistant.travel import TRAVEL_LABELS, TravelProvider
 from backend.store import CATALOG, Problem, integer, now, text
@@ -16,10 +18,11 @@ NAVIGATION_MESSAGES = {
 
 
 class Assistant:
-    def __init__(self, store, demo=False, travel=None):
+    def __init__(self, store, demo=False, travel=None, *, graph_search=None):
         self.store = store
         self.travel = travel or TravelProvider()
         self.grounding = GroundedAnswer()
+        self.graph_answer = GraphAnswer(graph_search, self.grounding) if graph_search is not None else None
         with store.connection() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS knowledge (
@@ -107,10 +110,22 @@ class Assistant:
             return {"kind": "message", "message": result["message"]}
         return {"kind": "travel", "message": result["summary"], "travel": result}
 
-    def hotel_answer(self, question, token, stay):
+    def hotel_evidence(self, question, resident):
+        if self.graph_answer is not None:
+            try:
+                answer, records = self.graph_answer.answer(question, resident=resident)
+            except GraphStoreError:
+                pass
+            else:
+                fields = ("chunk_id", "title", "document_id", "document", "version", "updated_at")
+                return answer, [{field: row[field] for field in fields} for row in records]
         with self.store.connection() as db:
-            records = retrieve(db, question, stay is not None)
+            records = retrieve(db, question, resident)
         answer = self.grounding.answer(question, records) if records else ""
+        return answer, [{"title": row["title"], "updated_at": row["updated_at"]} for row in records]
+
+    def hotel_answer(self, question, token, stay):
+        answer, sources = self.hotel_evidence(question, stay is not None)
         if not answer or answer.strip("。！ ") == "资料不足":
             with self.store.connection(write=True) as db:
                 self.enqueue(db, "unanswered", question, "", "")
@@ -126,7 +141,7 @@ class Assistant:
                 db.execute("INSERT INTO assistant_replies VALUES (?, ?, ?, ?, ?)", (reply_id, stay["id"], question, answer, now()))
         return {
             "kind": "answer", "message": answer, "reply_id": reply_id,
-            "sources": [{"title": row["title"], "updated_at": row["updated_at"]} for row in records],
+            "sources": sources,
         }
 
     def new_draft(self, token, data):
