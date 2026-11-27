@@ -3,6 +3,7 @@
 import secrets
 
 from assistant.agent import route_intent
+from assistant.amap import PLACE_TYPES, POI_ID, place_category
 from assistant.graph_answer import GraphAnswer
 from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
@@ -94,7 +95,9 @@ class Assistant:
 
     def travel_answer(self, kind, fields, token, guest):
         if kind != "weather" and not guest:
-            return {"kind": "restricted", "message": "游客可查询本地天气及公开酒店信息。路线、交通和客流查询需扫描客房码。"}
+            return {"kind": "restricted", "message": "游客可查询本地天气及公开酒店信息。其他旅行查询需扫描客房码。"}
+        if kind == "places":
+            return self.place_answer(fields, token)
         destination = text(fields, "destination", 80, optional=True)
         origin = text(fields, "origin", 80, optional=True)
         if kind in ("route", "crowd") and (not destination or destination == "景点"):
@@ -111,6 +114,34 @@ class Assistant:
         if "summary" not in result:
             return {"kind": "message", "message": result["message"]}
         return {"kind": "travel", "message": result["summary"], "travel": result}
+
+    def place_answer(self, fields, token):
+        keyword = text(fields, "keyword", 80, optional=True)
+        category = text(fields, "category", 12, optional=True) or place_category(keyword)
+        if category != "any" and category not in PLACE_TYPES:
+            raise Problem(400, "地点分类须为 any、food 或 scenic")
+        near = fields.get("near", "")
+        if isinstance(near, dict):
+            poi_id = text(near, "place_id", 48)
+            if not POI_ID.fullmatch(poi_id):
+                raise Problem(400, "地标 ID 格式有误")
+            near = {"place_id": poi_id}
+        else:
+            near = text(fields, "near", 80, optional=True)
+        if not keyword and category == "any":
+            return {"kind": "clarify", "message": "请填写地点关键词或选择地点分类。", "travel_kind": "places"}
+        result = self.travel.query("places", keyword, near, self.policy()["ttl_seconds"], category=category)
+        with self.store.connection() as db:
+            self.store.current_stay(db, token, required=True)
+        if "summary" not in result:
+            response = {field: result[field] for field in ("message", "places", "select_field") if field in result}
+            return {"kind": result.get("kind", "message"), "travel_kind": "places", **response}
+        fields = ("summary", "source", "observed_at", "stale")
+        return {
+            "kind": "travel", "message": result["summary"],
+            "travel": {field: result[field] for field in fields},
+            "places": result["places"], "map": result["map"],
+        }
 
     def hotel_evidence(self, question, resident):
         scope = None

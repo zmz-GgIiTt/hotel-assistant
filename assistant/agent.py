@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass, field
 
+from assistant.amap import place_category
+
 
 SERVICE_WORDS = {
     "towels": ("毛巾", "浴巾"),
@@ -74,4 +76,11 @@ def travel_intent(question):
         return "traffic", {}
     if any(word in question for word in ("天气", "气温", "下雨", "温度", "降雨")):
         return "weather", {}
+    nearby = re.fullmatch(
+        r"(?:请|帮我)?(?:查找|搜索|推荐|找)(?:一下)?(.{1,80}?)(?:附近|周边)的?(.{1,80})",
+        question.rstrip("。？?！!"),
+    )
+    if nearby:
+        near, keyword = (part.strip() for part in nearby.groups())
+        return "places", {"near": near, "keyword": keyword, "category": place_category(keyword)}
     return None, {}

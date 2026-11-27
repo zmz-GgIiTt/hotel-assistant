@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from unittest.mock import Mock, patch
 
+from assistant.amap import AMapClient
 from assistant.graph_store import GraphStoreError
 from backend.app import HotelServer
 
@@ -228,6 +229,29 @@ class HotelTest(unittest.TestCase):
         self.assertTrue(publisher.publish_next())
         self.assertFalse(publisher.finish(old_job))
         self.assertEqual(publisher.scope(False)["publication_keys"], [f"{publisher.document_id(article_id)}:3"])
+
+    def test_guest_place_lookup_and_cached_place_contract(self):
+        provider = self.server.assistant.travel
+        provider.city = "西安市"
+        provider.amap = AMapClient("fixture-key")
+        message = {"message": "找西安钟楼附近的美食"}
+        with patch.object(provider.amap, "get") as get:
+            reply = self.request("/api/assistant/chat", message)
+            self.assertEqual(reply["kind"], "restricted")
+            get.assert_not_called()
+
+            self.check_in()
+            get.side_effect = [
+                {"pois": [{"id": "B1", "name": "西安钟楼", "cityname": "西安市", "location": "108.94,34.26"}]},
+                {"pois": [{"id": "B2", "name": "示例小吃", "cityname": "西安市", "location": "108.93,34.25"}]},
+            ]
+            reply = self.request("/api/assistant/chat", message)
+            self.assertEqual(reply["kind"], "travel")
+            self.assertEqual(reply["places"][0]["id"], "B2")
+            self.assertEqual(reply["map"]["coord_system"], "GCJ-02")
+            structured = {**message, "travel": {"kind": "places", "keyword": "美食", "near": "西安钟楼"}}
+            self.assertEqual(self.request("/api/assistant/chat", structured), reply)
+            self.assertEqual(get.call_count, 2)
 
     def test_travel_permissions_and_adaptive_cache(self):
         provider = self.server.assistant.travel

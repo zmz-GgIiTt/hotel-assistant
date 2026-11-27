@@ -49,7 +49,28 @@
 
 ## 旅行数据接口和更新策略
 
-下文记录当前通用旅行 HTTP 适配器。后续地点、美食、路线、天气和道路路况直接接高德。景区实时客流暂缓，旧协议仍可见 `kind=crowd`。 [高德直连实施步骤](assistant/TECHNICAL_DESIGN.md#5-高德旅行数据)
+### 高德地点与周边搜索
+
+住客在 `POST /api/assistant/chat` 发送自然语言「找西安钟楼附近的美食」，或发送以下结构化请求。
+
+```json
+{
+  "message": "找西安钟楼附近的美食",
+  "travel": {
+    "kind": "places",
+    "category": "food",
+    "near": "西安钟楼"
+  }
+}
+```
+
+`travel.category` 支持 `food`、`scenic` 和 `any`，可用 `keyword` 指定具体名称或菜品。省略 `near` 时按城市检索。若周边地标重名，返回 `kind=clarify`、`select_field=near` 和 `places[]`。从候选选择后把该项 ID 放入 `near.place_id` 再查询。成功结果在 `travel` 内返回摘要、来源、获取时间及缓存标记，顶层 `places[]` 返回地点 ID、名称、地址和经纬度，`map` 返回 GCJ-02 标记。
+
+后端使用 `HOTEL_AMAP_WEB_KEY` 和 `HOTEL_CITY`。出现 `10009` 时，在高德控制台复制平台为「Web服务」的 Key 并更新本地配置。真实接口资格以高德返回为准。[高德地点接口](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [高德状态码](https://lbs.amap.com/api/webservice/guide/tools/info/)
+
+### 通用旅行适配器
+
+路线、天气和路况仍可调用既有通用 HTTP 适配器，直连高德的步骤见 [实施手册](assistant/TECHNICAL_DESIGN.md#5-高德旅行数据)。景区实时客流暂缓，旧协议仍可见 `kind=crowd`。
 
 在根目录 `.env` 中配置 `HOTEL_TRAVEL_URL`、`HOTEL_CITY`，按需配置 `HOTEL_ORIGIN` 和 `HOTEL_TRAVEL_KEY`。旅行工具对该 URL 发起 GET，携带查询参数 `kind`（`weather`、`traffic`、`crowd` 或 `route`）、`city`、`destination`、`origin`。配置了密钥时使用 Bearer 头。
 
@@ -65,4 +86,4 @@
 
 默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。缓存按查询类别、城市、起点和目的地分开。页面有新查询且缓存已过期时触发 API 调用，同一查询的并发刷新会合并。上游失败且有历史数据时展示上一次成功结果并标记。游客只开放城市天气和公开酒店问答。路线缺少起点或目的地时先询问。
 
-原型提供可配置的 HTTP 接口和端到端模拟测试。高德直连与旧接口的兼容方式见实施手册。房间身份和预订引用留在业务系统。
+原型提供可配置的 HTTP 接口和端到端模拟测试。其他高德工具及与旧接口的兼容方式见实施手册。房间身份和预订引用留在业务系统。

@@ -9,8 +9,10 @@ from time import monotonic
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from assistant.amap import AMapClient, AMapError
 
-TRAVEL_LABELS = {"weather": "天气", "traffic": "交通", "crowd": "景点客流", "route": "路线"}
+
+TRAVEL_LABELS = {"weather": "天气", "traffic": "交通", "crowd": "景点客流", "route": "路线", "places": "地点"}
 
 
 class TravelProvider:
@@ -19,11 +21,16 @@ class TravelProvider:
         self.token = os.environ.get("HOTEL_TRAVEL_KEY", "")
         self.city = os.environ.get("HOTEL_CITY", "").strip()
         self.origin = os.environ.get("HOTEL_ORIGIN", "").strip()
+        self.amap = AMapClient(os.environ.get("HOTEL_AMAP_WEB_KEY", ""))
         self.cache = OrderedDict()
         self.inflight = set()
         self.lock = threading.Lock()
 
     def fetch(self, parameters):
+        if parameters["kind"] == "places":
+            return self.amap.query_places(
+                parameters["city"], parameters["destination"], parameters["origin"], parameters["category"],
+            )
         separator = "&" if "?" in self.url else "?"
         headers = {"Accept": "application/json"}
         if self.token:
@@ -45,11 +52,14 @@ class TravelProvider:
             raise ValueError("Travel timestamp must include a timezone")
         return result
 
-    def query(self, kind, destination, origin, ttl):
-        if not self.url or not self.city:
+    def query(self, kind, destination, origin, ttl, *, category="any"):
+        configured = self.amap.key if kind == "places" else self.url
+        if not configured or not self.city:
             return {"message": "酒店尚未接入当地旅行数据，可向前台查询。"}
         parameters = {"kind": kind, "city": self.city, "destination": destination, "origin": origin}
-        key = tuple(parameters.values())
+        if kind == "places":
+            parameters["category"] = category
+        key = json.dumps(parameters, sort_keys=True, ensure_ascii=False)
         started = monotonic()
         with self.lock:
             cached = self.cache.get(key)
@@ -66,6 +76,10 @@ class TravelProvider:
         result = None
         try:
             result = self.fetch(parameters)
+        except AMapError as error:
+            if error.code == "10009" and not cached:
+                return {"message": "酒店的高德 Web 服务凭据平台不匹配，请联系前台。"}
+            return self.fallback(cached[2] if cached else None)
         except (OSError, ValueError):
             return self.fallback(cached[2] if cached else None)
         finally:

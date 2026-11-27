@@ -13,6 +13,7 @@ assistant/
 ├── graph_search.py # 全文和向量索引、混合检索
 ├── graph_answer.py # 证据检查与图谱答案
 ├── knowledge_publish.py # 资料版本、索引任务与会话可见范围
+├── amap.py        # 高德地点和周边搜索
 ├── travel.py      # 旅行数据适配、缓存与上游失败处理
 └── README.md      # 助手开发说明
 ```
@@ -26,7 +27,7 @@ assistant/
 | 原业务转接 | `POST /api/assistant/chat` 返回 `navigate` 或 `draft` | 转接反馈、服务进度或服务请求。草稿的配送房间来自有效入住会话。 |
 | 请求确认 | `POST /api/assistant/drafts/confirm` 接收草稿 `id` 和 `version` | 前端展示草稿并等待住客确认。确认后共用现有工单写入逻辑。重复确认返回同一工单。 |
 | 酒店 RAG | `chat` 返回 `answer` 和 `sources`，或返回 `unanswered` | 游客仅检索公开资料。未答出和住客纠错进入人工审核。 |
-| 本地旅行 | `chat` 返回 `travel`、`clarify`、`restricted` 或数据不可用提示 | 游客可查天气。路线和交通需要有效入住，结果展示来源和对应的数据时间。 |
+| 本地旅行 | `chat` 返回 `travel`、`clarify`、`restricted` 或数据不可用提示 | 游客可查天气。地点、路线和交通需要有效入住，结果展示来源和对应的数据时间。 |
 
 完整请求字段、资料审核和旅行供应商约定见 [Agent 与 RAG 对接文档](../AGENT_RAG.md)。H5、扫码和酒店工作台有自己的运行说明，见 [项目 README](../README.md)。
 
@@ -90,4 +91,4 @@ assistant/
 
 ## 本阶段的范围
 
-步骤 1 至 4 已在演示图谱、百炼、聊天与工作台 API 验收。前端可按对接文档显示资料索引状态并提供重试与撤回操作。
+步骤 1 至 4 已在演示图谱、百炼、聊天与工作台 API 验收。步骤 5.1 已完成高德地点接口及模拟验收。真实地点数据验证需使用平台为「Web服务」的 `HOTEL_AMAP_WEB_KEY`。
