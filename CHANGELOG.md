@@ -1,5 +1,10 @@
 # 酒店助手变更记录
 
+## 2026-11-27 创建 GitHub 私有仓库
+
+- 项目目录改名为 Hotel_assistant，核对现有 Git 提交并继续使用该仓库。
+- 创建 zmz-GgIiTt/hotel-assistant，GitHub API 已核实为私有。为本地仓库配置 SSH 远程地址，使用 main 保存项目版本。
+
 ## 2026-11-27 GitHub SSH 连接验证
 
 - 核对已登记的公钥指纹与本机专用密钥一致。通过 GitHub SSH 登录验证，并在本仓库的 SSH 配置中启用官方主机密钥校验。
