@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-在项目根目录使用已有的 Conda `lang_env`（Python 3.12）。首次安装依赖时执行 `pip --target .deps` 那一行。
+在项目根目录使用已有的 Conda `lang_env`（Python 3.12）。首次运行或依赖变更后，执行 `pip --target .deps` 那一行。
 
 ```powershell
 conda activate lang_env
@@ -15,9 +15,17 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 & $hotelPython -m backend.app --demo
 ```
 
+以下链接使用默认端口 8000。若配置了其他端口，请使用启动时打印的地址。
+
 - [住客服务](http://127.0.0.1:8000/) 默认以游客进入，可点击「模拟客房入住码」体验住客权限。演示房间为 305，数据库使用 `data/demo.sqlite3`。
 - [酒店工作台](http://127.0.0.1:8000/admin) 的本机演示密钥为 `hotel-demo`。可签发客房码和前台码、分配工单、维护资料和审核问答。实际扫码时，用手机可达的域名或局域网地址打开工作台再生成二维码。本机环回地址只能在这台电脑访问。
 - 关闭演示模式运行时，通过环境变量 `HOTEL_ADMIN_KEY` 设置工作台密钥，数据库默认使用 `data/hotel.sqlite3`。需要在局域网演示时可指定 `--host 0.0.0.0` 并设置独立密钥。正式接入时应使用 HTTPS，设置 `HOTEL_SECURE_COOKIE=1`，以及酒店员工账号和预订系统。
+
+## 本地配置
+
+项目启动时自动加载根目录的 `.env`。首次配置可复制 `.env.example` 为 `.env`，并按需填入工作台密钥、模型或旅行接口。Shell 或部署平台设置的同名环境变量优先。`--host` 和 `--port` 可覆盖监听配置，SQLite 文件仍由 `--db` 指定。
+
+真实密钥放在本地 `.env` 中，Git 只跟踪空密钥模板 `.env.example`。生成模型和旅行数据选项见 [Agent 与 RAG](AGENT_RAG.md)。
 
 ## 两种扫码身份
 

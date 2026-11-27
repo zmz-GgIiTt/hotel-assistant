@@ -26,11 +26,11 @@
 
 工作台录入标题、关键词、正文和公开范围。写入后随下一次检索生效。检索按入住权限筛选，使用关键词别名和字符二元组匹配，并返回来源。未命中和资料不足的提问进入待审核队列，重复问题合并计数。住客对答案的纠错也进入该队列，资料是否更新由工作人员决定。
 
-默认直接呈现命中的资料片段，以便在本机验收。需要生成式回答时可配置 `HOTEL_LLM_URL`、`HOTEL_LLM_MODEL` 和可选的 `HOTEL_LLM_KEY`。URL 为完整的 Chat Completions 接口，输入包含住客问题和已检索资料，响应从 `choices[0].message.content` 读取。模型必须从提供的资料作答，返回「资料不足」时进入审核。生成服务未配置或暂时失败时，使用命中的资料片段。接入外部模型前应确认允许发送的问题和资料范围。
+默认直接呈现命中的资料片段，以便在本机验收。需要生成式回答时可在根目录 `.env` 中配置 `HOTEL_LLM_URL`、`HOTEL_LLM_MODEL` 和可选的 `HOTEL_LLM_KEY`。URL 为完整的 Chat Completions 接口，输入包含住客问题和已检索资料，响应从 `choices[0].message.content` 读取。模型必须从提供的资料作答，返回「资料不足」时进入审核。生成服务未配置或暂时失败时，使用命中的资料片段。接入外部模型前应确认允许发送的问题和资料范围。
 
 ## 旅行数据接口和更新策略
 
-配置 `HOTEL_TRAVEL_URL`、`HOTEL_CITY`，按需配置 `HOTEL_ORIGIN` 和 `HOTEL_TRAVEL_KEY`。旅行工具对该 URL 发起 GET，携带查询参数 `kind`（`weather`、`traffic`、`crowd` 或 `route`）、`city`、`destination`、`origin`。配置了密钥时使用 Bearer 头。
+在根目录 `.env` 中配置 `HOTEL_TRAVEL_URL`、`HOTEL_CITY`，按需配置 `HOTEL_ORIGIN` 和 `HOTEL_TRAVEL_KEY`。旅行工具对该 URL 发起 GET，携带查询参数 `kind`（`weather`、`traffic`、`crowd` 或 `route`）、`city`、`destination`、`origin`。配置了密钥时使用 Bearer 头。
 
 上游返回如下结构。路线供应商需把实际路线节点整理到 `summary`。天气、交通和客流也须注明来源和数据观测时间。
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from assistant.service import Assistant
+from backend.config import load_local_config
 from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
 
 
@@ -230,12 +231,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    load_local_config(ROOT / ".env")
     parser = argparse.ArgumentParser(description="酒店助手 H5")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", default=8000, type=int)
+    parser.add_argument("--host", default=os.environ.get("HOTEL_HOST") or "127.0.0.1")
+    parser.add_argument("--port", default=os.environ.get("HOTEL_PORT") or 8000, type=int)
     parser.add_argument("--db", type=Path)
     parser.add_argument("--demo", action="store_true")
     args = parser.parse_args()
+    if not 0 <= args.port <= 65_535:
+        parser.error("端口须为 0 至 65535 的整数")
     admin_key = os.environ.get("HOTEL_ADMIN_KEY")
     if not admin_key and args.demo and args.host == "127.0.0.1":
         admin_key = "hotel-demo"
