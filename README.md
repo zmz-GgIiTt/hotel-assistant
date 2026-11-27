@@ -4,12 +4,15 @@
 
 ## 本地运行
 
-需要 Python 3.11 或更新版本。以下命令在项目根目录执行。
+在项目根目录使用已有的 Conda `lang_env`（Python 3.12）。首次安装依赖时执行 `pip --target .deps` 那一行。
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m backend.app --demo
+conda activate lang_env
+if ($env:CONDA_DEFAULT_ENV -ne 'lang_env') { throw '请先激活 lang_env' }
+$hotelPython = Join-Path $env:CONDA_PREFIX 'python.exe'
+& $hotelPython -m pip install --target .deps -r requirements.txt
+$env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
+& $hotelPython -m backend.app --demo
 ```
 
 - [住客服务](http://127.0.0.1:8000/) 默认以游客进入，可点击「模拟客房入住码」体验住客权限。演示房间为 305，数据库使用 `data/demo.sqlite3`。
@@ -42,5 +45,5 @@ python -m venv .venv
 
 - 住客端和工作台使用 HTML、CSS 和 JavaScript。Python 提供同源 HTTP API，SQLite 保存入住、工单、反馈和助手资料。二维码由服务器生成 SVG。
 - `backend/` 保存基础业务，`assistant/` 保存机器人逻辑，`frontend/` 保存界面。
-- 执行 `python -m unittest discover -s tests -v` 运行回归测试。安装依赖后测试包含 SVG 二维码。旅行 API 使用本机模拟源。
+- 在完成上述环境设置的 PowerShell 中执行 `& $hotelPython -m unittest discover -s tests -v` 运行回归测试。安装依赖后测试包含 SVG 二维码。旅行 API 使用本机模拟源。
 - 每轮改动的内容和验证结果写入 [变更记录](CHANGELOG.md)，对应差异保留在 Git 提交中。
