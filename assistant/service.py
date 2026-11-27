@@ -6,6 +6,7 @@ from assistant.agent import route_intent
 from assistant.graph_answer import GraphAnswer
 from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
+from assistant.knowledge_publish import KnowledgePublisher
 from assistant.travel import TRAVEL_LABELS, TravelProvider
 from backend.store import CATALOG, Problem, integer, now, text
 
@@ -56,6 +57,7 @@ class Assistant:
                     "INSERT INTO knowledge (title, keywords, content, visibility, updated_at) VALUES (?, ?, ?, ?, ?)",
                     [(*article, now()) for article in DEMO_ARTICLES],
                 )
+        self.publisher = KnowledgePublisher(store, graph_search, demo)
 
     def chat(self, data, token):
         question = text(data, "message", 500)
@@ -111,17 +113,23 @@ class Assistant:
         return {"kind": "travel", "message": result["summary"], "travel": result}
 
     def hotel_evidence(self, question, resident):
+        scope = None
         if self.graph_answer is not None:
+            scope = self.publisher.scope(resident)
             try:
-                answer, records = self.graph_answer.answer(question, resident=resident)
+                answer, records = self.graph_answer.answer(question, resident=resident, scope=scope)
             except GraphStoreError:
                 pass
             else:
+                if scope != self.publisher.scope(resident):
+                    return "", []
                 fields = ("chunk_id", "title", "document_id", "document", "version", "updated_at")
                 return answer, [{field: row[field] for field in fields} for row in records]
         with self.store.connection() as db:
-            records = retrieve(db, question, resident)
+            records = retrieve(self.publisher.fallback_articles(db, resident), question)
         answer = self.grounding.answer(question, records) if records else ""
+        if scope is not None and scope != self.publisher.scope(resident):
+            return "", []
         return answer, [{"title": row["title"], "updated_at": row["updated_at"]} for row in records]
 
     def hotel_answer(self, question, token, stay):
@@ -234,7 +242,7 @@ class Assistant:
 
     def overview(self):
         with self.store.connection() as db:
-            articles = [dict(row) for row in db.execute("SELECT * FROM knowledge ORDER BY id DESC")]
+            articles = self.publisher.articles(db)
             reviews = [dict(row) for row in db.execute("""
                 SELECT id, reason, question, answer, comment, occurrences, state, updated_at FROM reviews
                 ORDER BY state = 'pending' DESC, updated_at DESC, id DESC LIMIT 100
@@ -248,18 +256,27 @@ class Assistant:
         visibility = text(data, "visibility", 10)
         if visibility not in ("public", "guest"):
             raise Problem(400, "请选择资料可见范围")
+        values = (title, keywords, content, visibility, now())
         with self.store.connection(write=True) as db:
             if data.get("id") is None:
-                return db.execute("""
+                article_id = db.execute("""
                     INSERT INTO knowledge (title, keywords, content, visibility, updated_at) VALUES (?, ?, ?, ?, ?)
-                """, (title, keywords, content, visibility, now())).lastrowid
-            article_id = integer(data, "id", 1, 2**53 - 1)
-            changed = db.execute("""
-                UPDATE knowledge SET title = ?, keywords = ?, content = ?, visibility = ?, updated_at = ? WHERE id = ?
-            """, (title, keywords, content, visibility, now(), article_id)).rowcount
-            if not changed:
-                raise Problem(404, "未找到需要更新的酒店资料")
+                """, values).lastrowid
+            else:
+                article_id = integer(data, "id", 1, 2**53 - 1)
+                changed = db.execute("""
+                    UPDATE knowledge SET title = ?, keywords = ?, content = ?, visibility = ?, updated_at = ? WHERE id = ?
+                """, (*values, article_id)).rowcount
+                if not changed:
+                    raise Problem(404, "未找到需要更新的酒店资料")
+            self.publisher.record(db, article_id)
         return article_id
+
+    def change_publication(self, data, action):
+        article_id = integer(data, "id", 1, 2**53 - 1)
+        if action == "retry" and self.publisher.graph is None:
+            raise Problem(409, "请先启用图谱问答再重试索引")
+        self.publisher.change(article_id, action)
 
     def resolve_review(self, data):
         review_id = integer(data, "id", 1, 2**53 - 1)

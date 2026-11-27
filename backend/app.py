@@ -223,6 +223,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/assistant/articles" and write:
             self.json({"id": assistant.update_article(self.body())})
             return
+        if path in {"/api/admin/assistant/articles/retry", "/api/admin/assistant/articles/withdraw"} and write:
+            assistant.change_publication(self.body(), path.rsplit("/", 1)[-1])
+            self.json({"ok": True})
+            return
         if path == "/api/admin/assistant/reviews" and write:
             assistant.resolve_review(self.body())
             self.json({"ok": True})
@@ -269,6 +273,7 @@ def main():
         server = stack.enter_context(HotelServer(
             (args.host, args.port), db_path, admin_key, args.demo, graph_search=graph_search,
         ))
+        stack.enter_context(server.assistant.publisher.worker())
         print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

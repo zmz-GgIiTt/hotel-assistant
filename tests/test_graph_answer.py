@@ -28,7 +28,9 @@ class GraphAnswerTest(unittest.TestCase):
     def test_expansion_uses_current_scope_and_both_sources(self):
         self.search.store.expand_evidence.return_value = [FLOOR, HOURS]
         answer, rows = self.answerer.answer("早餐在哪层、几点结束？", resident=False)
-        self.search.store.expand_evidence.assert_called_once_with("demo-xian", [HOURS["chunk_id"]], resident=False)
+        self.search.store.expand_evidence.assert_called_once_with(
+            "demo-xian", [HOURS["chunk_id"]], resident=False, scope=None,
+        )
         self.assertEqual(rows, [FLOOR, HOURS])
         self.assertIn("一层", answer)
         self.assertIn("10:00", answer)

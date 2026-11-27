@@ -32,11 +32,9 @@ def matching_score(message, title, aliases):
     return exact * 3 + len(overlap) if exact or len(overlap) >= 2 else 0
 
 
-def retrieve(db, message, guest):
+def retrieve(rows, message):
     candidates = []
-    for row in db.execute(
-        "SELECT * FROM knowledge WHERE visibility = 'public' OR ? ORDER BY id", (int(guest),)
-    ):
+    for row in rows:
         score = matching_score(message, row["title"], row["keywords"].split())
         if score:
             candidates.append((score, row))

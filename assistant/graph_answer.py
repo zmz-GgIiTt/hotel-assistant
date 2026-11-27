@@ -26,10 +26,12 @@ class GraphAnswer:
         self.search = search
         self.grounding = grounding
 
-    def answer(self, question, *, resident):
-        candidates = self.search.retrieve(question, resident=resident, allow_lexical_only=True)
+    def answer(self, question, *, resident, scope=None):
+        candidates = self.search.retrieve(question, resident=resident, allow_lexical_only=True, scope=scope)
         seed_ids = [row["chunk_id"] for row in candidates]
-        rows = self.search.store.expand_evidence(self.search.hotel_id, seed_ids, resident=resident)
+        rows = self.search.store.expand_evidence(
+            self.search.hotel_id, seed_ids, resident=resident, scope=scope,
+        )
         if not rows or conflict_in_facts(rows):
             return "", []
 

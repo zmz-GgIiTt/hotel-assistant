@@ -3,6 +3,8 @@ MATCH (hotel:Hotel {hotel_id: $hotel_id})
 MATCH (seed_doc:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->
     (seed:Chunk {hotel_id: $hotel_id, chunk_id: id})
 WHERE seed.visibility IN $visibilities AND seed_doc.visibility = seed.visibility
+  AND ((seed_doc[$publication_key_property] IS NULL AND NOT seed_doc.document_id IN $replaced_documents)
+       OR seed_doc[$publication_key_property] IN $publication_keys)
 CALL (hotel, seed) {
     RETURN seed.chunk_id AS source_id, null AS facet, null AS entity_id,
            null AS slot, null AS fact
@@ -24,6 +26,8 @@ CALL (hotel, seed) {
 MATCH (document:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->
     (source:Chunk {hotel_id: $hotel_id, chunk_id: source_id})
 WHERE source.visibility IN $visibilities AND document.visibility = source.visibility
+  AND ((document[$publication_key_property] IS NULL AND NOT document.document_id IN $replaced_documents)
+       OR document[$publication_key_property] IN $publication_keys)
 RETURN DISTINCT facet, entity_id, slot, fact, source.chunk_id AS chunk_id,
        source.title AS title, source.content AS content,
        document.document_id AS document_id, document.title AS document,

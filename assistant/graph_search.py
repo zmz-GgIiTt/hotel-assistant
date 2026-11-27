@@ -10,7 +10,7 @@ from pathlib import Path
 from neo4j import RoutingControl
 
 from assistant.embeddings import MAX_BATCH, EmbeddingError, EmbeddingsClient
-from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
+from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError, publication_parameters
 from assistant.knowledge import matching_score
 from backend.config import load_local_config
 
@@ -25,6 +25,8 @@ RESULT = """
     MATCH (document:Document {hotel_id: $hotel_id, active: true})-[:HAS_CHUNK]->(chunk)
     WHERE chunk.hotel_id = $hotel_id AND chunk.visibility = $visibility
       AND document.visibility = $visibility
+      AND ((document[$publication_key_property] IS NULL AND NOT document.document_id IN $replaced_documents)
+           OR document[$publication_key_property] IN $publication_keys)
     RETURN chunk.chunk_id AS chunk_id, chunk.title AS title, chunk.content AS content,
            chunk.visibility AS visibility, document.document_id AS document_id,
            document.title AS document, document.version AS version,
@@ -158,7 +160,7 @@ class GraphSearch:
             raise GraphStoreError("没有可用资料，或部分资料未完成向量化。")
         return {"embedded": len(pending), "total": activated[0]["total"], "indexes_online": indexes}
 
-    def _search_index(self, visibility, value, *, vector):
+    def _search_index(self, visibility, value, *, vector, scope=None):
         index_name = self._index_name(visibility, vector=vector)
         index_type = "VECTOR" if vector else "FULLTEXT"
         indexed_scope = " WHERE chunk.hotel_id = $hotel_id" if vector else ""
@@ -169,10 +171,10 @@ class GraphSearch:
             SEARCH chunk IN ({index_type} INDEX {index_name} FOR $value{indexed_scope} LIMIT 20)
             SCORE AS score
             """ + RESULT,
-            {"value": value, "visibility": visibility, "hotel_id": self.hotel_id},
+            {"value": value, "visibility": visibility, "hotel_id": self.hotel_id, **publication_parameters(scope)},
         )
 
-    def _vector_rankings(self, question, roles):
+    def _require_embedding_revision(self):
         if not self.embeddings:
             raise EmbeddingError("向量客户端未配置。")
         active = self.store.run(
@@ -181,26 +183,78 @@ class GraphSearch:
         )
         if not active or active[0]["revision"] != self.revision:
             raise GraphStoreError("当前向量模型尚未完成索引，请先执行索引命令。")
+    def stage_publication(self, document_id, article, passages):
+        self._require_embedding_revision()
+        visibility = "resident" if article["visibility"] == "guest" else "public"
+        label = LABELS[visibility]
+        version = article["version"]
+        rows = []
+        for start in range(0, len(passages), MAX_BATCH):
+            batch = passages[start:start + MAX_BATCH]
+            vectors = self.embeddings.embed(batch)
+            for index, (content, vector) in enumerate(zip(batch, vectors, strict=True), start=start + 1):
+                rows.append({
+                    "id": f"{document_id}:{version}:{index}", "position": index,
+                    "content": content, "vector": vector,
+                })
+        records = self._write(f"""
+            MATCH (hotel:Hotel {{hotel_id: $hotel_id, embedding_revision: $revision}})
+            MERGE (document:Document {{
+                hotel_id: hotel.hotel_id, document_id: $document_id, version: $version
+            }})
+            SET document.title = $title, document.visibility = $visibility, document.active = true,
+                document.publication_key = $publication_key,
+                document.published_at = datetime({{epochSeconds: $updated_at}})
+            WITH document
+            UNWIND $rows AS row
+            MERGE (chunk:Chunk {{hotel_id: $hotel_id, chunk_id: row.id}})
+            SET chunk:{label}, chunk.title = $title, chunk.aliases = $aliases,
+                chunk.visibility = $visibility, chunk.content = row.content,
+                chunk.position = row.position, chunk.{self.property} = row.vector
+            MERGE (document)-[:HAS_CHUNK]->(chunk)
+            RETURN count(chunk) AS indexed
+            """, {
+                "hotel_id": self.hotel_id, "revision": self.revision, "document_id": document_id,
+                "version": version, "title": article["title"], "visibility": visibility,
+                "publication_key": f"{document_id}:{version}", "updated_at": article["updated_at"],
+                "aliases": article["keywords"].split(), "rows": rows,
+            })
+        if not records or records[0]["indexed"] != len(rows):
+            raise GraphStoreError("索引模型在发布期间已切换，请重试。")
+        for vector in (False, True):
+            self.store.run("CALL db.awaitIndex($name, 20)", {"name": self._index_name(visibility, vector=vector)})
+
+    def retire_publications(self, document_id, version):
+        self._write("""
+            MATCH (document:Document {hotel_id: $hotel_id, document_id: $document_id})-[:HAS_CHUNK]->(chunk:Chunk)
+            WHERE document.version < $version
+            SET document.active = false
+            REMOVE chunk:PublicChunk:ResidentChunk
+            """, {"hotel_id": self.hotel_id, "document_id": document_id, "version": version})
+
+    def _vector_rankings(self, question, roles, scope=None):
+        self._require_embedding_revision()
         embedding = self.embeddings.embed([question])[0]
         return [
-            [row for row in self._search_index(role, embedding, vector=True) if row["score"] >= MIN_VECTOR_SCORE]
+            [row for row in self._search_index(role, embedding, vector=True, scope=scope)
+             if row["score"] >= MIN_VECTOR_SCORE]
             for role in roles
         ]
 
-    def retrieve(self, question, *, resident=False, vector=True, allow_lexical_only=False, limit=6):
+    def retrieve(self, question, *, resident=False, vector=True, allow_lexical_only=False, limit=6, scope=None):
         question = question.strip()
         if not question:
             return []
         roles = ["public", "resident"] if resident else ["public"]
         query = lexical_query(question)
         ranked = [
-            [row for row in self._search_index(role, query, vector=False)
+            [row for row in self._search_index(role, query, vector=False, scope=scope)
              if matching_score(question, row["title"], row["aliases"] or [])]
             for role in roles
         ]
         if vector:
             try:
-                ranked.extend(self._vector_rankings(question, roles))
+                ranked.extend(self._vector_rankings(question, roles, scope))
             except (EmbeddingError, GraphStoreError):
                 if not allow_lexical_only:
                     raise

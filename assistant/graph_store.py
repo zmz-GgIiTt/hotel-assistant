@@ -17,6 +17,13 @@ GRAPH_DIRECTORY = Path(__file__).with_name("cypher")
 DEMO_HOTEL_ID = "demo-xian"
 
 
+def publication_parameters(scope):
+    return {
+        "publication_key_property": "publication_key",
+        **(scope or {"publication_keys": [], "replaced_documents": []}),
+    }
+
+
 class GraphStoreError(RuntimeError):
     """A graph configuration or connectivity failure safe to show to operators."""
 
@@ -80,7 +87,7 @@ class GraphStore:
         if len(records) != 1 or records[0].get("ok") != 1:
             raise GraphStoreError("Neo4j 连接检查返回了意外结果。")
 
-    def expand_evidence(self, hotel_id, chunk_ids, *, resident):
+    def expand_evidence(self, hotel_id, chunk_ids, *, resident, scope=None):
         if not chunk_ids:
             return []
         statement = (GRAPH_DIRECTORY / "expand_evidence.cypher").read_text(encoding="utf-8")
@@ -88,6 +95,7 @@ class GraphStore:
             "hotel_id": hotel_id,
             "chunk_ids": chunk_ids,
             "visibilities": ["public", "resident"] if resident else ["public"],
+            **publication_parameters(scope),
         })
 
     def initialize_schema(self):

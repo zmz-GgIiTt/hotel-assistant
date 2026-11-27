@@ -16,7 +16,9 @@
 | `POST /api/assistant/drafts/cancel` | 取消指定版本的草稿。 |
 | `POST /api/assistant/report` | 已入住用户发送回答的 `reply_id` 和可选 `comment`。后台取得原问题与回答，供人工审核。 |
 | `GET /api/admin/assistant` | 员工资料、审核队列、在住数量和旅行缓存策略。 |
-| `POST /api/admin/assistant/articles` | 发布或更新资料。字段为 `title`、`keywords`、`content`、`visibility`，更新时附 `id`。 |
+| `POST /api/admin/assistant/articles` | 保存资料。字段为 `title`、`keywords`、`content`、`visibility`，更新时附 `id`。图增强模式随保存安排索引。 |
+| `POST /api/admin/assistant/articles/retry` | 传 `id`，将该条资料的最新失败版本重新排队。 |
+| `POST /api/admin/assistant/articles/withdraw` | 传 `id`，撤回资料并停止使用未完成的索引结果。 |
 | `POST /api/admin/assistant/reviews` | 记录审核结果，传 `id` 以及 `resolution`（`updated` 或 `ignored`）。 |
 | `POST /api/admin/assistant/travel-policy` | 修改策略，传 `threshold`、`high_seconds`、`low_seconds`。 |
 
@@ -26,11 +28,24 @@
 
 ## 酒店资料与人工审核
 
-工作台录入标题、关键词、正文和公开范围。SQLite 模式下保存后随下一次检索生效。图增强演示模式读取 Neo4j 中已经入库的演示资料，使用全文、向量和指定关系扩展证据。每条图谱来源在 `title` 和 Unix 秒 `updated_at` 之外提供 `chunk_id`、`document_id`、`document` 和 `version`。前端可继续用原字段渲染来源。
+工作台录入标题、关键词、正文和公开范围。SQLite 模式下保存后随下一次检索生效。图增强演示模式读取 Neo4j 中的演示资料和工作台已生效的版本，使用全文、向量和指定关系扩展证据。每条图谱来源在 `title` 和 Unix 秒 `updated_at` 之外提供 `chunk_id`、`document_id`、`document` 和 `version`。前端可继续用原字段渲染来源。
 
 游客查看公开资料。有效住客可查看住客资料，并用 `reply_id` 提交纠错。无证据或图事实冲突时进入待审核队列，重复问题合并计数。向量服务不可用时保留全文检索，Neo4j 暂时不可达时使用当前会话可访问的 SQLite 资料。
 
 默认呈现资料原文。可在根目录 `.env` 中配置 `HOTEL_LLM_URL`、`HOTEL_LLM_MODEL` 和可选的 `HOTEL_LLM_KEY`。URL 为完整的 Chat Completions 接口，输入包含住客问题和已检索资料，响应从 `choices[0].message.content` 读取。在图增强路径中，模型以 JSON 返回引用片段 ID，后端校验 ID 并用对应原文组装回复。无可用证据时返回空引用。模型超时、未配置或引用无效时，从可确认的事实和片段组装回复。SQLite 模式仍支持资料摘要。
+
+## 资料发布和重试
+
+保持原先的保存响应 `{"id": 1}`。在图增强模式下，通过 `GET /api/admin/assistant` 的 `articles[]` 查看最新的 `version`、实际检索的 `published_version`、`publication_status` 和失败时的 `index_error`。未发布过或当前撤回时，`published_version` 为 `null`。本地即时检索模式的资料状态显示为 `local`。
+
+| 状态 | 工作台含义 |
+| --- | --- |
+| `pending`、`indexing` | 已保存，等待向量化或正在索引。上一版仍按可见范围回答。 |
+| `published` | 最新版本已生效，问答来源携带对应的 `version`。 |
+| `failed` | 该版本索引失败，可重试；上一版仍按可见范围回答。 |
+| `withdrawn` | 资料已撤回，问答和故障回退均不能使用。重新保存后需重新索引。 |
+
+收紧至住客即时生效。放宽至公开随新版生效。无论索引进行到哪一步，工作台可以撤回资料。资料状态与审核结果分别由对应 API 管理。
 
 ## 旅行数据接口和更新策略
 

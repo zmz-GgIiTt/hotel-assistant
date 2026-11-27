@@ -161,10 +161,14 @@ class HotelTest(unittest.TestCase):
         response = self.request("/api/assistant/chat", message)
         self.assertEqual(response["kind"], "answer")
         self.assertEqual(response["sources"][0]["chunk_id"], "f:1:1")
-        answerer.answer.assert_called_with(message["message"], resident=False)
+        answerer.answer.assert_called_with(
+            message["message"], resident=False, scope={"publication_keys": [], "replaced_documents": []},
+        )
         self.check_in()
         response = self.request("/api/assistant/chat", message)
-        answerer.answer.assert_called_with(message["message"], resident=True)
+        answerer.answer.assert_called_with(
+            message["message"], resident=True, scope={"publication_keys": [], "replaced_documents": []},
+        )
         self.request("/api/assistant/report", {"reply_id": response["reply_id"]})
         local_article = {"title": "早餐厅", "keywords": "早餐", "content": "餐厅在二层。", "visibility": "public"}
         self.request("/api/admin/assistant/articles", local_article, admin=True)
@@ -172,6 +176,58 @@ class HotelTest(unittest.TestCase):
         self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "unanswered")
         answerer.answer.side_effect = GraphStoreError("fixture")
         self.assertEqual(self.request("/api/assistant/chat", message)["message"], local_article["content"])
+
+    def test_publication_keeps_live_version_and_retries_the_failed_edit(self):
+        publisher = self.server.assistant.publisher
+        publisher.graph = Mock()
+        base = {"title": "早餐", "keywords": "早餐", "content": "早餐从 07:00 开始。", "visibility": "public"}
+        article_id = self.request("/api/admin/assistant/articles", base, admin=True)["id"]
+
+        def article():
+            return self.request("/api/admin/assistant", admin=True)["articles"][0]
+
+        message = {"message": "早餐几点开始？"}
+        self.assertEqual(article()["publication_status"], "pending")
+        self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "unanswered")
+        self.assertTrue(publisher.publish_next())
+        self.assertEqual(article()["published_version"], 1)
+        self.assertEqual(self.request("/api/assistant/chat", message)["message"], base["content"])
+
+        revision = {**base, "id": article_id, "content": "早餐从 06:30 开始。"}
+        self.request("/api/admin/assistant/articles", revision, admin=True)
+        publisher.graph.stage_publication.side_effect = GraphStoreError("索引暂不可用")
+        self.assertTrue(publisher.publish_next())
+        self.assertEqual(article()["publication_status"], "failed")
+        self.assertEqual(article()["index_error"], "索引暂不可用")
+        self.assertEqual(article()["published_version"], 1)
+        self.assertEqual(self.request("/api/assistant/chat", message)["message"], base["content"])
+
+        self.request("/api/admin/assistant/articles/retry", {"id": article_id}, admin=True)
+        publisher.graph.stage_publication.side_effect = None
+        self.assertTrue(publisher.publish_next())
+        self.assertEqual(article()["published_version"], 2)
+        self.assertEqual(self.request("/api/assistant/chat", message)["message"], revision["content"])
+        self.request("/api/admin/assistant/articles/withdraw", {"id": article_id}, admin=True)
+        self.assertEqual(article()["publication_status"], "withdrawn")
+        self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "unanswered")
+
+    def test_older_index_job_cannot_publish_or_reopen_old_public_scope(self):
+        assistant = self.server.assistant
+        publisher = assistant.publisher
+        publisher.graph = Mock()
+        base = {"title": "泳池", "keywords": "泳池", "content": "泳池在一层。", "visibility": "public"}
+        article_id = assistant.update_article(base)
+        self.assertTrue(publisher.publish_next())
+        self.assertTrue(publisher.scope(False)["publication_keys"])
+        assistant.update_article({**base, "id": article_id, "visibility": "guest"})
+        old_job = publisher.claim()
+        self.assertEqual(old_job["version"], 2)
+        self.assertEqual(publisher.scope(False)["publication_keys"], [])
+        assistant.update_article({**base, "id": article_id, "content": "泳池在二层。"})
+        self.assertEqual(publisher.scope(False)["publication_keys"], [])
+        self.assertTrue(publisher.publish_next())
+        self.assertFalse(publisher.finish(old_job))
+        self.assertEqual(publisher.scope(False)["publication_keys"], [f"{publisher.document_id(article_id)}:3"])
 
     def test_travel_permissions_and_adaptive_cache(self):
         provider = self.server.assistant.travel
