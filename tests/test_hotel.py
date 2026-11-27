@@ -1,13 +1,17 @@
 """Integration checks for permissions, booking lifecycle and the work queue."""
 
 import http.cookiejar
+import importlib.util
 import json
 import tempfile
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from unittest.mock import patch
 
 from backend.app import HotelServer
 
@@ -86,6 +90,108 @@ class HotelTest(unittest.TestCase):
         self.assertEqual(self.request("/api/session", {"code": code})["role"], "visitor")
         self.check_in()
         self.assertEqual(self.request("/api/requests"), [])
+
+    @unittest.skipUnless(importlib.util.find_spec("qrcode"), "qrcode is not installed")
+    def test_staff_can_render_both_qr_codes(self):
+        stay, _ = self.check_in()
+        for entry in ("/#desk", stay["entry"]):
+            qr = self.request("/api/admin/qr", {"url": self.url + entry}, admin=True)
+            self.assertIn(b"<svg", qr)
+            self.assertIn(b"<path", qr)
+
+    def test_assistant_draft_requires_confirmation_of_current_version(self):
+        message = {"message": "能送两条毛巾吗？"}
+        self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "restricted")
+        stay, _ = self.check_in()
+        draft = self.request("/api/assistant/chat", message)["draft"]
+        self.assertEqual((draft["room"], draft["quantity"]), ("305", 2))
+        self.assertEqual(self.request("/api/requests"), [])
+        original = {"id": draft["id"], "version": draft["version"]}
+        revised = self.request("/api/assistant/drafts/revise", {
+            **original, "service": "towels", "quantity": 3, "note": "谢谢",
+        })["draft"]
+        self.request("/api/assistant/drafts/confirm", original, status=409)
+        control = {"id": revised["id"], "version": revised["version"]}
+        someone_else = self.browser()
+        self.check_in("306", someone_else)
+        self.request("/api/assistant/drafts/confirm", control, status=404, client=someone_else)
+        result = self.request("/api/assistant/drafts/confirm", control)
+        repeat = self.request("/api/assistant/drafts/confirm", control)
+        self.assertEqual((result["id"], result["quantity"], result["source"]), (repeat["id"], 3, "assistant"))
+        self.assertEqual(len(self.request("/api/requests")), 1)
+
+        next_draft = self.request("/api/assistant/chat", message)["draft"]
+        canceled = {"id": next_draft["id"], "version": next_draft["version"]}
+        self.request("/api/assistant/drafts/cancel", canceled)
+        self.request("/api/assistant/drafts/confirm", canceled, status=409)
+        last = self.request("/api/assistant/chat", message)["draft"]
+        self.request("/api/admin/stays/end", {"id": stay["id"]}, admin=True)
+        self.request("/api/assistant/drafts/confirm", {"id": last["id"], "version": last["version"]}, status=403)
+
+    def test_hotel_answers_and_manual_review(self):
+        question = {"message": "请问早餐几点开始？"}
+        item = {"title": "酒店早餐", "keywords": "早餐 早饭 餐厅", "content": "早餐从 07:00 开始。", "visibility": "public"}
+        self.assertEqual(self.request("/api/assistant/chat", question)["kind"], "unanswered")
+        self.assertEqual(self.request("/api/assistant/chat", question)["kind"], "unanswered")
+        published = self.request("/api/admin/assistant/articles", item, admin=True)
+        first = self.request("/api/assistant/chat", question)
+        self.assertEqual(first["message"], item["content"])
+        self.assertIsNone(first["reply_id"])
+        self.request("/api/assistant/report", {"reply_id": "unknown"}, status=403)
+        self.check_in()
+        result = self.request("/api/assistant/chat", question)
+        self.request("/api/assistant/report", {"reply_id": result["reply_id"], "comment": "营业时间变了"})
+        review = self.request("/api/admin/assistant", admin=True)["reviews"]
+        self.assertEqual({(entry["reason"], entry["occurrences"]) for entry in review}, {("unanswered", 2), ("incorrect", 1)})
+        self.request("/api/admin/assistant/articles", {**item, "id": published["id"], "content": "早餐从 06:30 开始。"}, admin=True)
+        self.request("/api/admin/assistant/reviews", {"id": review[0]["id"], "resolution": "updated"}, admin=True)
+        new = self.request("/api/assistant/chat", question)
+        self.assertIn("06:30", new["message"])
+        self.assertEqual(new["sources"][0]["title"], "酒店早餐")
+
+    def test_travel_permissions_and_adaptive_cache(self):
+        provider = self.server.assistant.travel
+        self.assertEqual(self.request("/api/assistant/chat", {"message": "去博物馆怎么走？"})["kind"], "restricted")
+        calls = []
+
+        class TravelFixture(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                calls.append(parse_qs(urlsplit(self.path).query))
+                body = json.dumps({
+                    "summary": "Fixture weather", "source": "Fixture source", "observed_at": "2026-11-27T12:00:00+08:00",
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), TravelFixture)
+        self.addCleanup(upstream.server_close)
+        worker = threading.Thread(target=upstream.serve_forever)
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(upstream.shutdown)
+        provider.url = f"http://127.0.0.1:{upstream.server_port}/data"
+        provider.city = "测试城市"
+        provider.origin = "酒店"
+        policy = {"threshold": 1, "high_seconds": 30, "low_seconds": 180}
+        saved = self.request("/api/admin/assistant/travel-policy", policy, admin=True)
+        self.assertEqual(saved["ttl_seconds"], 180)
+        with patch("assistant.travel.monotonic", return_value=100):
+            first = self.request("/api/assistant/chat", {"message": "天气如何？"})
+            self.assertEqual(first["travel"]["source"], "Fixture source")
+        with patch("assistant.travel.monotonic", return_value=155):
+            self.request("/api/assistant/chat", {"message": "天气如何？"})
+            self.assertEqual(len(calls), 1)
+            self.check_in()
+            self.request("/api/assistant/chat", {"message": "天气如何？"})
+            self.assertEqual(len(calls), 2)
+            self.request("/api/assistant/chat", {"message": "从酒店到博物馆怎么走？"})
+            self.assertEqual(calls[-1]["kind"], ["route"])
+            self.assertEqual(calls[-1]["destination"], ["博物馆"])
 
 
 if __name__ == "__main__":

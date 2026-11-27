@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from assistant.service import Assistant
 from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
 
 
@@ -26,6 +27,7 @@ STATIC = {
 class HotelServer(ThreadingHTTPServer):
     def __init__(self, address, db_path, admin_key, demo=False):
         self.store = Store(db_path)
+        self.assistant = Assistant(self.store, demo)
         self.admin_key = admin_key
         self.demo = demo
         self.secure_cookie = os.environ.get("HOTEL_SECURE_COOKIE") == "1"
@@ -131,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
                 stay = store.current_stay(db, token)
                 value = {"role": "visitor", "demo": self.server.demo}
                 if stay is not None:
-                    value.update(role="guest", room=stay["room"], expires_at=stay["expires_at"])
+                    value.update(role="guest", room=stay["room"], stay_id=stay["id"], expires_at=stay["expires_at"])
             self.json(value)
             return
         if path == "/api/catalog" and not write:
@@ -156,10 +158,20 @@ class Handler(BaseHTTPRequestHandler):
                 receipt = store.add_feedback(db, stay, message)
             self.json(receipt, 201)
             return
+        if path == "/api/assistant/chat" and write:
+            self.json(self.server.assistant.chat(self.body(), token))
+            return
+        if path == "/api/assistant/report" and write:
+            self.json(self.server.assistant.report(self.body(), token))
+            return
+        if path in ("/api/assistant/drafts/confirm", "/api/assistant/drafts/cancel", "/api/assistant/drafts/revise") and write:
+            self.json(self.server.assistant.draft_action(path.rsplit("/", 1)[-1], self.body(), token))
+            return
         raise Problem(404, "未找到接口")
 
     def admin(self, path, write):
         store = self.server.store
+        assistant = self.server.assistant
         if path == "/api/admin/overview" and not write:
             with store.connection() as db:
                 requests = store.list_requests(db)
@@ -200,6 +212,20 @@ class Handler(BaseHTTPRequestHandler):
             image = qrcode.make(value, image_factory=SvgPathFillImage)
             self.send_payload(image.to_string(), "image/svg+xml")
             return
+        if path == "/api/admin/assistant" and not write:
+            self.json(assistant.overview())
+            return
+        if path == "/api/admin/assistant/articles" and write:
+            self.json({"id": assistant.update_article(self.body())})
+            return
+        if path == "/api/admin/assistant/reviews" and write:
+            assistant.resolve_review(self.body())
+            self.json({"ok": True})
+            return
+        if path == "/api/admin/assistant/travel-policy" and write:
+            assistant.update_policy(self.body())
+            self.json(assistant.policy())
+            return
         raise Problem(404, "未找到接口")
 
 
@@ -207,7 +233,7 @@ def main():
     parser = argparse.ArgumentParser(description="酒店助手 H5")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
-    parser.add_argument("--db", default=ROOT / "data" / "hotel.sqlite3", type=Path)
+    parser.add_argument("--db", type=Path)
     parser.add_argument("--demo", action="store_true")
     args = parser.parse_args()
     admin_key = os.environ.get("HOTEL_ADMIN_KEY")
@@ -215,7 +241,8 @@ def main():
         admin_key = "hotel-demo"
     if not admin_key:
         parser.error("请设置 HOTEL_ADMIN_KEY，或在本机用 --demo 运行")
-    with HotelServer((args.host, args.port), args.db, admin_key, args.demo) as server:
+    db_path = args.db or ROOT / "data" / ("demo.sqlite3" if args.demo else "hotel.sqlite3")
+    with HotelServer((args.host, args.port), db_path, admin_key, args.demo) as server:
         print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
