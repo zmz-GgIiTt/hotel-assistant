@@ -10,7 +10,8 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `POST /api/assistant/chat` | 发送 `message`。也支持明确的 `travel` 字段，含 `kind`、可选 `origin` 和 `destination`。返回 `kind`、`message`，按结果附加导航目标、草稿、资料来源或旅行数据。 |
+| `POST /api/assistant/chat` | 发送 `message`、`attachment_ids`，或在文字消息中指定 `travel`。响应按类型附加资料、地点、照片、路线或业务草稿。 |
+| `POST /api/assistant/attachments` | 住客在 `multipart/form-data` 的 `file` 字段上传一张图片，取得附件 ID。 |
 | `POST /api/assistant/drafts/revise` | 提交草稿 `id`、`version` 和更新后的 `service`、`quantity`、`note`。返回新版本。 |
 | `POST /api/assistant/drafts/confirm` | 用户点确认后发送草稿 `id` 和 `version`。服务端校验住客会话和当前版本，调用共用工单逻辑，返回工单和进度节点。重复确认返回同一工单。 |
 | `POST /api/assistant/drafts/cancel` | 取消指定版本的草稿。 |
@@ -67,6 +68,14 @@
 `travel.category` 支持 `food`、`scenic` 和 `any`，可用 `keyword` 指定具体名称或菜品。省略 `near` 时按城市检索。若周边地标重名，返回 `kind=clarify`、`select_field=near` 和 `places[]`。从候选选择后把该项 ID 放入 `near.place_id` 再查询。成功结果在 `travel` 内返回摘要、来源、获取时间及缓存标记，顶层 `places[]` 返回地点 ID、名称、地址和经纬度，`map` 返回 GCJ-02 标记。
 
 后端使用 `HOTEL_AMAP_WEB_KEY` 和 `HOTEL_CITY`。出现 `10009` 时，在高德控制台复制平台为「Web服务」的 Key 并更新本地配置。真实接口资格以高德返回为准。[高德地点接口](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [高德状态码](https://lbs.amap.com/api/webservice/guide/tools/info/)
+
+### 图片识别和照片卡片
+
+住客使用 `POST /api/assistant/attachments` 上传单张静态 JPEG、PNG 或 WebP，每张最多 5 MiB 和 2400 万像素。服务器校验图片实际格式、应用拍摄方向、清除元数据并转为 JPEG。响应含 `id`、`mime_type` 和 `expires_at`（Unix 秒）。附件最多保留 15 分钟，且受本次入住和原上传会话限制。每次入住可暂存 8 张图片。
+
+在 `POST /api/assistant/chat` 提交 `attachment_ids` 数组，每条消息最多使用 3 张当前会话的附件，可附 `message` 补充要求。例如 `{"message":"图里的招牌在哪","attachment_ids":["附件ID"]}`。地标或菜品线索经百炼识图后用于高德地点搜索。图片结果为待核对的候选，缺少线索时返回 `clarify`。选中候选后可以用 `place_id` 发起独立路线请求。
+
+地点结果可含 `media[]`，每项提供 `url`、`alt`、`source` 和 `place_id`。页面用 `place_id` 给 `places[]` 的对应地点显示高德照片，并在图片不可用时保留文字卡片。[百炼 Qwen-Omni](https://help.aliyun.com/en/model-studio/qwen-omni) · [高德 POI 照片](https://lbs.amap.com/api/webservice/guide/api/newpoisearch)
 
 ### 高德路线、天气和路况
 

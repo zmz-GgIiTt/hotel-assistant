@@ -8,7 +8,9 @@ from assistant.graph_answer import GraphAnswer
 from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
 from assistant.knowledge_publish import KnowledgePublisher
+from assistant.media import AttachmentStore
 from assistant.travel import TRAVEL_LABELS, TravelProvider
+from assistant.vision import VisionClient, VisionError
 from backend.store import CATALOG, Problem, integer, now, text
 
 
@@ -47,6 +49,8 @@ class Assistant:
         self.store = store
         self.travel = travel or TravelProvider()
         self.grounding = GroundedAnswer()
+        self.media = AttachmentStore(store)
+        self.vision = VisionClient()
         self.graph_answer = GraphAnswer(graph_search, self.grounding) if graph_search is not None else None
         with store.connection() as db:
             db.executescript("""
@@ -84,10 +88,17 @@ class Assistant:
         self.publisher = KnowledgePublisher(store, graph_search, demo)
 
     def chat(self, data, token):
-        question = text(data, "message", 500)
+        attachments = data.get("attachment_ids", [])
+        if not isinstance(attachments, list):
+            raise Problem(400, "attachment_ids 须为数组")
+        question = text(data, "message", 500, optional=bool(attachments))
         structured = data.get("travel")
         if structured is not None and not isinstance(structured, dict):
             raise Problem(400, "旅行查询格式有误")
+        if attachments:
+            if structured is not None:
+                raise Problem(400, "识图与结构化旅行查询请分开发送")
+            return self.image_answer(question, token, attachments)
         with self.store.connection() as db:
             stay = self.store.current_stay(db, token)
         guest = stay is not None
@@ -109,6 +120,21 @@ class Assistant:
         if intent.kind == "travel":
             return self.travel_answer(intent.target, intent.fields, token, guest)
         return self.hotel_answer(question, token, stay)
+
+    def image_answer(self, question, token, attachments):
+        images = self.media.resolve(token, attachments)
+        try:
+            hints = self.vision.inspect(question, images)
+        except VisionError:
+            return {"kind": "message", "message": "图片识别暂不可用，请输入地标、招牌或菜名。"}
+        self.media.require_session(token)
+        if hints.category == "unknown" or not hints.keyword:
+            return {"kind": "clarify", "message": "图片里没有足够明确的线索，可补充地标、招牌或菜名。"}
+        fields = {"keyword": hints.keyword, "category": "food" if hints.category == "food" else "any"}
+        result = self.travel_answer("places", fields, token, True)
+        if result["kind"] == "travel":
+            result["message"] = "根据图片线索找到以下候选，请核对地点。 " + result["message"]
+        return result
 
     @staticmethod
     def transfer(target, message, guest):
@@ -172,7 +198,7 @@ class Assistant:
         if "summary" not in result:
             response = {field: result[field] for field in ("message", "places", "select_field") if field in result}
             return {"kind": result.get("kind", "message"), "travel_kind": kind, **response}
-        extras = {field: result[field] for field in ("places", "map") if field in result}
+        extras = {field: result[field] for field in ("places", "map", "media") if field in result}
         return {
             "kind": "travel", "message": result["summary"],
             "travel": {field: value for field, value in result.items() if field not in extras},

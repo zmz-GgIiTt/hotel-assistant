@@ -5,12 +5,13 @@ import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 BASE_URL = "https://restapi.amap.com"
 SOURCE = "高德地图"
+PHOTO_HOSTS = ("aos-cdn-image.amap.com", "aos-comment.amap.com", "store.is.autonavi.com")
 POI_ID = re.compile(r"[A-Za-z0-9_-]{1,48}")
 PLACE_TYPES = {"food": "050000", "scenic": "110000"}
 CATEGORY_WORDS = {
@@ -83,6 +84,25 @@ def weather_time(value):
     return (stamp if stamp.tzinfo else stamp.replace(tzinfo=CHINA_TIME)).isoformat(timespec="seconds")
 
 
+def place_photo(poi):
+    photos = poi.get("photos")
+    for photo in photos if isinstance(photos, list) else []:
+        url = photo.get("url") if isinstance(photo, dict) else None
+        if not isinstance(url, str) or len(url) > 1600:
+            continue
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            continue
+        if (
+            parts.scheme in {"http", "https"} and parts.hostname in PHOTO_HOSTS and parts.path.startswith("/")
+            and parts.username is None and parts.password is None and port in (None, 443)
+        ):
+            return urlunsplit(("https", parts.hostname, parts.path, parts.query, ""))
+    return None
+
+
 def city_name(value):
     return value.strip().removesuffix("市") if isinstance(value, str) else ""
 
@@ -136,11 +156,14 @@ class AMapClient:
             if not isinstance(name, str) or not name.strip():
                 continue
             address = poi.get("address")
-            places.setdefault(poi_id, {
+            place = {
                 "id": poi_id, "name": name.strip()[:120], "coordinates": point,
                 "address": address.strip()[:160] if isinstance(address, str) else "",
                 "source": SOURCE,
-            })
+            }
+            if parameters.get("show_fields") == "photos" and (photo_url := place_photo(poi)):
+                place["photo_url"] = photo_url
+            places.setdefault(poi_id, place)
         return list(places.values())[:PAGE_SIZE]
 
     def text_search(self, city, keyword):
@@ -164,7 +187,7 @@ class AMapClient:
         return exact or candidates
 
     def query_places(self, city, keyword, near, category):
-        parameters = {"region": city, "city_limit": "true", "page_size": PAGE_SIZE}
+        parameters = {"region": city, "city_limit": "true", "page_size": PAGE_SIZE, "show_fields": "photos"}
         if category in PLACE_TYPES:
             parameters["types"] = PLACE_TYPES[category]
         if keyword and keyword not in CATEGORY_WORDS.get(category, ()):
@@ -185,12 +208,16 @@ class AMapClient:
             {"id": place["id"], "label": place["name"], "coordinates": place["coordinates"]}
             for place in places
         ]
+        media = [
+            {"url": url, "alt": place["name"], "source": SOURCE, "place_id": place["id"]}
+            for place in places if (url := place.pop("photo_url", None))
+        ]
         area = f"{center['name']}附近" if center else city
         names = "、".join(place["name"] for place in places[:3])
         return {
             "summary": f"在{area}找到 {len(places)} 个地点，包括{names}。",
             "source": SOURCE, "observed_at": fetched_time(),
-            "places": places, "map": {"coord_system": "GCJ-02", "markers": markers},
+            "places": places, "media": media, "map": {"coord_system": "GCJ-02", "markers": markers},
         }
 
     def location_options(self, city, value, label):

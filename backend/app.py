@@ -11,9 +11,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from assistant.amap import PHOTO_HOSTS
 from assistant.embeddings import EmbeddingError, EmbeddingsClient
 from assistant.graph_search import GraphSearch
 from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
+from assistant.media import read_image_form
 from assistant.service import Assistant
 from backend.config import load_local_config
 from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
@@ -21,6 +23,7 @@ from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO_CODE = "demo-room-305"
+PHOTO_ORIGINS = " ".join(f"https://{host}" for host in PHOTO_HOSTS)
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/admin": ("index.html", "text/html; charset=utf-8"),
@@ -53,7 +56,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Security-Policy",
+                         f"default-src 'self'; img-src 'self' blob: {PHOTO_ORIGINS}; frame-ancestors 'none'; form-action 'self'")
         if cookie is not None:
             header = f"hotel_session={cookie}; Path=/; HttpOnly; SameSite=Strict"
             if not cookie:
@@ -162,6 +166,21 @@ class Handler(BaseHTTPRequestHandler):
                 stay = store.current_stay(db, token, required=True)
                 receipt = store.add_feedback(db, stay, message)
             self.json(receipt, 201)
+            return
+        if path == "/api/assistant/attachments" and write:
+            media = self.server.assistant.media
+            media.require_session(token)
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                raise Problem(400, "上传正文大小有误") from None
+            timeout = self.connection.gettimeout()
+            try:
+                self.connection.settimeout(15)
+                image = read_image_form(self.headers.get("Content-Type", ""), size, self.rfile.read)
+            finally:
+                self.connection.settimeout(timeout)
+            self.json(media.save(token, image), 201)
             return
         if path == "/api/assistant/chat" and write:
             self.json(self.server.assistant.chat(self.body(), token))
@@ -274,6 +293,7 @@ def main():
             (args.host, args.port), db_path, admin_key, args.demo, graph_search=graph_search,
         ))
         stack.enter_context(server.assistant.publisher.worker())
+        stack.enter_context(server.assistant.media.worker())
         print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

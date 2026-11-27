@@ -7,13 +7,17 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from unittest.mock import Mock, patch
 
+from PIL import Image, PngImagePlugin
+
 from assistant.amap import AMapClient, AMapError
+from assistant.vision import VisionHints
 from assistant.graph_store import GraphStoreError
 from backend.app import HotelServer
 
@@ -283,6 +287,59 @@ class HotelTest(unittest.TestCase):
 
         invalid = {**route, "origin": {"coord_system": "WGS84", "coordinates": [True, 34.26]}}
         self.request("/api/assistant/chat", {"message": "测试", "travel": invalid}, status=400)
+
+    def test_image_upload_and_vision_use_are_session_bound(self):
+        raw = BytesIO()
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text("comment", "private metadata fixture")
+        Image.new("RGB", (48, 48), "white").save(raw, format="PNG", pnginfo=metadata)
+
+        def upload(content, mime="image/png", status=201, complete=True):
+            headers = b'--image-fixture\r\nContent-Disposition: form-data; name="file"; filename="sample.png"\r\n'
+            body = headers + f"Content-Type: {mime}\r\n\r\n".encode() + content
+            if complete:
+                body += b"\r\n--image-fixture--\r\n"
+            request = Request(self.url + "/api/assistant/attachments", body, {
+                "Content-Type": "multipart/form-data; boundary=image-fixture",
+            })
+            try:
+                response = self.client.open(request, timeout=4)
+            except HTTPError as error:
+                response = error
+            with response:
+                self.assertEqual(response.code, status)
+                return json.load(response)
+
+        upload(raw.getvalue(), status=403)
+        stay, code = self.check_in()
+        upload(b"plain text pretending to be a photo", status=415)
+        upload(raw.getvalue(), mime="image/jpeg", status=415)
+        upload(raw.getvalue(), status=400, complete=False)
+        upload(b"x" * (5 * 1024 * 1024 + 1), status=413)
+        attachment = upload(raw.getvalue())
+        self.assertEqual(attachment["mime_type"], "image/jpeg")
+        media = self.server.assistant.media
+        path = media.directory / (attachment["id"] + ".jpg")
+        with Image.open(path) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertFalse(image.getexif())
+            self.assertNotIn("comment", image.info)
+
+        message = {"attachment_ids": [attachment["id"]]}
+        other = self.browser()
+        self.request("/api/session", {"code": code}, client=other)
+        with patch.object(self.server.assistant.vision, "inspect", return_value=VisionHints(category="unknown")) as inspect:
+            self.request("/api/assistant/chat", message, status=404, client=other)
+            inspect.assert_not_called()
+            self.assertEqual(self.request("/api/assistant/chat", message)["kind"], "clarify")
+            inspect.assert_called_once()
+        with self.server.store.connection(write=True) as db:
+            db.execute("UPDATE assistant_attachments SET expires_at = 0 WHERE id = ?", (attachment["id"],))
+        self.request("/api/assistant/chat", message, status=404)
+        media.cleanup()
+        self.assertFalse(path.exists())
+        self.request("/api/admin/stays/end", {"id": stay["id"]}, admin=True)
+        self.request("/api/assistant/chat", message, status=403)
 
     def test_travel_permissions_and_adaptive_cache(self):
         provider = self.server.assistant.travel

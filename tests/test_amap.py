@@ -18,17 +18,23 @@ class AMapTest(unittest.TestCase):
     @patch.object(AMapClient, "get")
     def test_city_search_filters_invalid_and_out_of_city_places(self, get):
         get.return_value = {"pois": [
-            poi("B1", "西安钟楼"), poi("B2", "异地钟楼", "北京市"),
+            {**poi("B1", "西安钟楼"), "photos": [
+                {"url": "https://invalid.example/pic.jpg"},
+                {"url": "http://store.is.autonavi.com/pic.jpg"},
+            ]},
+            poi("B2", "异地钟楼", "北京市"),
             poi("B3", "坏坐标", location="108.94,NaN"),
         ]}
         result = self.client.query_places("西安市", "钟楼", "", "scenic")
         get.assert_called_once_with(
             "/v5/place/text", region="西安市", city_limit="true", page_size=6,
-            types="110000", keywords="钟楼",
+            types="110000", keywords="钟楼", show_fields="photos",
         )
         self.assertEqual([p["id"] for p in result["places"]], ["B1"])
         self.assertEqual(result["places"][0]["coordinates"], [108.94, 34.26])
         self.assertEqual(result["map"]["coord_system"], "GCJ-02")
+        self.assertEqual(result["media"][0]["place_id"], "B1")
+        self.assertEqual(result["media"][0]["url"], "https://store.is.autonavi.com/pic.jpg")
 
     @patch.object(AMapClient, "get")
     def test_ambiguous_landmark_can_be_resolved_by_place_id(self, get):

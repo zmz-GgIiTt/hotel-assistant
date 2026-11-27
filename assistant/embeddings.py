@@ -22,6 +22,21 @@ MAX_BATCH = 10
 MAX_RESPONSE_BYTES = 1_000_000
 
 
+def is_bailian_base(value):
+    try:
+        uri = urlsplit(value)
+    except ValueError:
+        return False
+    host = uri.hostname or ""
+    allowed_host = host.endswith(".maas.aliyuncs.com") or host in {
+        "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com",
+    }
+    return (
+        uri.scheme == "https" and allowed_host and uri.username is None and uri.password is None
+        and not uri.query and not uri.fragment and uri.path.rstrip("/") == "/compatible-mode/v1"
+    )
+
+
 class EmbeddingsClient:
     def __init__(self, base_url, api_key, model, dimensions):
         self.url = base_url.rstrip("/") + "/embeddings"
@@ -38,18 +53,10 @@ class EmbeddingsClient:
         if not all((base, key, model, dimension_value)):
             raise EmbeddingError("请填写百炼地址、API Key、向量模型及维度。")
         try:
-            uri = urlsplit(base)
             dimensions = int(dimension_value)
         except ValueError:
             raise EmbeddingError("百炼地址或向量维度格式不正确。") from None
-        host = uri.hostname or ""
-        allowed_host = host.endswith(".maas.aliyuncs.com") or host in {
-            "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com",
-        }
-        if (
-            uri.scheme != "https" or not allowed_host or uri.username or uri.password
-            or uri.query or uri.fragment or uri.path.rstrip("/") != "/compatible-mode/v1"
-        ):
+        if not is_bailian_base(base):
             raise EmbeddingError("请使用百炼工作空间的 HTTPS OpenAI 兼容基础地址。")
         if not 1 <= dimensions <= 4096:
             raise EmbeddingError("向量维度须在 Neo4j 索引支持的范围内。")
