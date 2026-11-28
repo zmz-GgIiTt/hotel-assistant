@@ -159,6 +159,16 @@ class Assistant:
                 self.store.current_stay(db, token, required=True)
         if "summary" not in result:
             response = {field: result[field] for field in ("message", "places", "select_field") if field in result}
+            candidate_fields = {
+                "places": ("keyword", "near"), "route": ("destination", "origin"), "traffic": ("road", "near"),
+            }
+            if result.get("kind") == "clarify" and response.get("places") and kind in candidate_fields:
+                parameters = {
+                    field: value
+                    for field, value in zip(candidate_fields[kind], (destination, origin))
+                    if value
+                }
+                response["travel_request"] = {"kind": kind, **options, **parameters}
             return {"kind": result.get("kind", "message"), "travel_kind": kind, **response}
         extras = {field: result[field] for field in ("places", "map", "media") if field in result}
         return {

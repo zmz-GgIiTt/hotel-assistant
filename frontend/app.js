@@ -5,7 +5,7 @@ const identity = document.querySelector("#identity");
 const adminPage = location.pathname === "/admin";
 const state = {
   session: null, catalog: null, site: null, adminKey: "", view: "home",
-  assistant: { uploads: [], spent: [], travel: null, origin: null },
+  assistant: { uploads: [], spent: [], origin: null },
   maps: new Set(),
 };
 const UPLOAD_DEFAULTS = { max_bytes: 5 * 1024 * 1024, max_active: 8, max_per_message: 3, ttl_seconds: 900 };
@@ -549,7 +549,6 @@ function assistantView() {
   state.assistant.thread = thread;
 
   const deliver = async ({ message = "", label = "", travel = null, images = [] }) => {
-    if (travel) state.assistant.travel = travel;
     thread.append(chatUser(label || message, images.map(item => item.url)));
     const pending = chatBot(el("p", "正在处理…", "muted pending-line"));
     thread.append(pending);
@@ -559,7 +558,7 @@ function assistantView() {
     if (travel) payload.travel = travel;
     try {
       const response = await api("/api/assistant/chat", payload);
-      pending.replaceWith(chatBot(responseCard(response)));
+      pending.replaceWith(chatBot(responseCard(response, travel)));
       scrollThread(thread);
       return true;
     } catch (error) {
@@ -609,10 +608,12 @@ function assistantView() {
   });
 
   const examples = guest
-    ? [["早餐时间", "早餐几点？"], ["附近美食", "钟楼附近有什么美食？"], ["本地天气", "今天天气怎么样？"]]
+    ? [["早餐时间", "早餐几点？"],
+      ["附近美食", "钟楼附近有什么美食？", { kind: "places", category: "food", near: "钟楼" }],
+      ["本地天气", "今天天气怎么样？"]]
     : [["早餐时间", "早餐几点？"], ["本地天气", "今天天气怎么样？"]];
-  for (const [label, example] of examples) {
-    const shortcut = button(label, () => run(shortcut, status, () => deliver({ message: example })), "button secondary");
+  for (const [label, example, travel] of examples) {
+    const shortcut = button(label, () => run(shortcut, status, () => deliver({ message: example, travel })), "button secondary");
     tools.append(shortcut);
   }
 
@@ -779,12 +780,14 @@ function travelControls(deliver) {
   return detail;
 }
 
-function responseCard(response) {
+function responseCard(response, submittedTravel) {
   const card = el("article", "", "panel response");
   if (response.message) card.append(el("p", response.message, response.kind === "answer" ? "answer wrap" : "wrap"));
   if (response.sources?.length) card.append(sourceList(response.sources));
   if (response.travel) card.append(travelMeta(response.travel));
-  if (response.places?.length) card.append(placeList(response));
+  if (response.places?.length) {
+    card.append(placeList(response, response.travel_request || submittedTravel));
+  }
   if (response.map?.route) card.append(routePanel(response.map));
   else if (response.map?.markers?.length) card.append(mapPanel(response.map));
 
@@ -848,10 +851,11 @@ function travelMeta(travel) {
   return el("p", meta, "travel-meta");
 }
 
-function placeList(response) {
+function placeList(response, travel) {
   const list = el("div", "", "place-list");
   const media = response.media || [];
-  const selectable = Boolean(response.kind === "clarify" && response.select_field);
+  const field = response.select_field;
+  const selectable = travel && ["near", "destination", "origin"].includes(field);
   for (const place of response.places) {
     const card = el("article", "", "place");
     card.append(placeThumb(place, media.find(item => item.place_id === place.id)));
@@ -859,21 +863,20 @@ function placeList(response) {
     body.append(el("strong", place.name), el("p", place.address || place.source || "", "muted small-line"));
     if (place.distance_m) body.append(el("p", "约 " + formatDistance(place.distance_m), "sources"));
     const actions = el("div", "", "place-actions");
-    if (selectable) {
-      const choose = button("选择", () => {
-        const base = state.assistant.travel ? { ...state.assistant.travel } : { kind: response.travel_kind || "places" };
-        if (response.select_field === "near") base.near = { place_id: place.id };
-        else if (response.select_field === "destination") base.destination = { place_id: place.id };
-        else if (response.select_field === "origin") base.origin = { place_id: place.id };
-        else return;
-        assistantRun(choose, () => assistantSend({ message: "选择" + place.name, travel: base }));
-      });
-      actions.append(choose);
+    if (response.kind === "clarify") {
+      if (selectable) {
+        const choose = button("选择", () => assistantRun(choose, () => assistantSend({
+          message: "选择" + place.name,
+          travel: { ...travel, [field]: { place_id: place.id } },
+        })));
+        actions.append(choose);
+      }
     } else {
-      const route = button("路线", () => assistantRun(route, () => assistantSend({
-        message: "到" + place.name + "的路线",
-        travel: { kind: "route", mode: "walking", destination: { place_id: place.id } },
-      })));
+      const route = button("路线", () => assistantRun(route, () => {
+        const travel = { kind: "route", mode: "walking", destination: { place_id: place.id } };
+        if (state.assistant.origin) travel.origin = state.assistant.origin;
+        return assistantSend({ message: "到" + place.name + "的路线", travel });
+      }));
       const start = button("设为起点", () => {
         state.assistant.origin = { place_id: place.id };
         state.assistant.renderOrigin?.();
@@ -992,7 +995,7 @@ function releaseAssistant() {
   state.maps.clear();
   for (const item of [...state.assistant.uploads, ...state.assistant.spent]) URL.revokeObjectURL(item.url);
   Object.assign(state.assistant, {
-    uploads: [], spent: [], travel: null, origin: null,
+    uploads: [], spent: [], origin: null,
     deliver: null, status: null, tray: null, hint: null, thread: null, renderOrigin: null,
   });
 }
@@ -1117,22 +1120,32 @@ function loadMapSdk() {
   const site = state.site || {};
   if (!site.amap_js_key) return Promise.reject(new Error("未配置地图"));
   if (mapSdkPromise) return mapSdkPromise;
+  if (typeof window.AMap?.Map === "function") return Promise.resolve(window.AMap);
   if (site.amap_js_proxy_url) window._AMapSecurityConfig = { serviceHost: site.amap_js_proxy_url };
   mapSdkPromise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://webapi.amap.com/maps?v=2.0&key=" + encodeURIComponent(site.amap_js_key);
     script.async = true;
-    const timer = setTimeout(() => reject(new Error("地图加载超时")), 8000);
+    const fail = message => {
+      clearTimeout(timer);
+      script.onload = script.onerror = null;
+      script.remove();
+      reject(new Error(message));
+    };
+    const timer = setTimeout(() => fail("地图加载超时"), 8000);
     script.onload = () => {
+      if (typeof window.AMap?.Map !== "function") {
+        fail("地图加载失败");
+        return;
+      }
       clearTimeout(timer);
-      if (window.AMap) resolve(window.AMap);
-      else reject(new Error("地图加载失败"));
+      resolve(window.AMap);
     };
-    script.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error("地图加载失败"));
-    };
+    script.onerror = () => fail("地图加载失败");
     document.head.append(script);
+  }).catch(error => {
+    mapSdkPromise = null;
+    throw error;
   });
   return mapSdkPromise;
 }
@@ -1141,12 +1154,14 @@ async function mountMap(box, map) {
   if (box.dataset.ready) return;
   box.dataset.ready = "1";
   box.textContent = "地图加载中…";
+  let view;
   try {
     const AMap = await loadMapSdk();
+    if (!box.isConnected) return;
     box.textContent = "";
     const markers = map.markers || [];
     const center = markers[0]?.coordinates || map.route?.polyline?.[0] || [108.9398, 34.3416];
-    const view = new AMap.Map(box, { zoom: 15, center, viewMode: "2D" });
+    view = new AMap.Map(box, { zoom: 15, center, viewMode: "2D" });
     for (const marker of markers) {
       new AMap.Marker({ position: marker.coordinates, title: marker.label || "" }).setMap(view);
     }
@@ -1159,7 +1174,14 @@ async function mountMap(box, map) {
     view.setFitView(null, false, [24, 24, 24, 24]);
     state.maps.add(view);
   } catch {
+    if (view) {
+      try { view.destroy(); } catch { /* Render the fallback even if SDK cleanup fails. */ }
+    }
+    delete box.dataset.ready;
     box.replaceChildren(staticMap(map));
+    if (state.site?.amap_js_key) {
+      box.append(button("重试地图", () => mountMap(box, map), "button secondary"));
+    }
   }
 }
 

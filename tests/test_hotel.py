@@ -268,6 +268,33 @@ class HotelTest(unittest.TestCase):
             self.assertEqual(self.request("/api/assistant/chat", structured), reply)
             self.assertEqual(get.call_count, 2)
 
+    def test_travel_candidates_carry_the_original_normalized_request(self):
+        self.check_in()
+        provider = self.server.assistant.travel
+        cases = [
+            (
+                {"message": "钟楼附近有什么美食？"}, "near",
+                {"kind": "places", "near": "钟楼", "keyword": "美食", "category": "food"},
+            ),
+            (
+                {"message": "从钟楼到鼓楼的驾车路线"}, "origin",
+                {"kind": "route", "origin": "钟楼", "destination": "鼓楼", "mode": "driving"},
+            ),
+            (
+                {"message": "钟楼附近路况", "travel": {"kind": "traffic", "near": "钟楼"}}, "near",
+                {"kind": "traffic", "near": "钟楼"},
+            ),
+        ]
+        for original, field, expected in cases:
+            candidate = {
+                "kind": "clarify", "message": "请选择地标", "select_field": field,
+                "places": [{"id": "B1", "name": "钟楼"}],
+            }
+            with self.subTest(expected=expected), patch.object(provider, "query", return_value=candidate):
+                response = self.request("/api/assistant/chat", original)
+                self.assertEqual(response["select_field"], field)
+                self.assertEqual(response["travel_request"], expected)
+
     def test_amap_cache_separates_modes_and_never_requests_crowd(self):
         provider = self.server.assistant.travel
         provider.city = "西安市"

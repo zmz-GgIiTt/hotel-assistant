@@ -63,4 +63,5 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 - 住客端和工作台使用 HTML、CSS 和 JavaScript。Python 提供同源 HTTP API，SQLite 保存入住、工单、反馈和助手资料。二维码由服务器生成 SVG。
 - `backend/` 保存基础业务，`assistant/` 保存机器人逻辑，`frontend/` 保存界面。
 - 在完成上述环境设置的 PowerShell 中执行 `& $hotelPython -m unittest discover -s tests -v` 运行回归测试。安装依赖后测试包含 SVG 二维码。旅行 API 使用本机模拟源。
+- 执行 `node --test tests/test_frontend.cjs` 验证候选重发、地点起点和地图 SDK 重试。
 - 每轮改动的内容和验证结果写入 [变更记录](CHANGELOG.md)，对应差异保留在 Git 提交中。

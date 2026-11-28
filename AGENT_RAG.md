@@ -65,7 +65,7 @@
 }
 ```
 
-`travel.category` 支持 `food`、`scenic` 和 `any`，可用 `keyword` 指定具体名称或菜品。省略 `near` 时按城市检索。若周边地标重名，返回 `kind=clarify`、`select_field=near` 和 `places[]`。从候选选择后把该项 ID 放入 `near.place_id` 再查询。成功结果在 `travel` 内返回摘要、来源、获取时间及缓存标记，顶层 `places[]` 返回地点 ID、名称、地址和经纬度，`map` 返回 GCJ-02 标记。
+`travel.category` 支持 `food`、`scenic` 和 `any`，可用 `keyword` 指定具体名称或菜品。省略 `near` 时按城市检索。若周边地标重名，返回 `kind=clarify`、`select_field=near` 和 `places[]`。选中候选后，将该项 ID 放入这张卡片对应的 `travel_request.near.place_id`，再把更新后的参数作为 `travel` 重发。成功结果在 `travel` 内返回摘要、来源、获取时间及缓存标记，顶层 `places[]` 返回地点 ID、名称、地址和经纬度，`map` 返回 GCJ-02 标记。
 
 后端使用 `HOTEL_AMAP_WEB_KEY` 和 `HOTEL_CITY`。出现 `10009` 时，在高德控制台复制平台为「Web服务」的 Key 并更新本地配置。真实接口资格以高德返回为准。[高德地点接口](https://lbs.amap.com/api/webservice/guide/api/newpoisearch) · [高德状态码](https://lbs.amap.com/api/webservice/guide/tools/info/)
 
@@ -100,6 +100,8 @@
 | `traffic` | 填 `road`，例如「南大街」，或用 `near` 指定周边地标、POI ID 或坐标。 | `travel.traffic` 含查询范围、路况状态和 `fetched_at`，时间为高德数据取得时间。 |
 | `crowd` | 兼容旧调用。 | 返回「景区实时客流暂未开放」，直接在本机处理。 |
 
+带候选地点的 `clarify` 响应还提供 `travel_request`，其中包含本次校验后的查询参数。再次发起查询时，以该对象为基础，把 `select_field` 对应的参数替换为 `{"place_id":"候选ID"}`，其余字段沿用原值。自然语言和结构化请求使用同一约定。
+
 WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记、折线均按 `[经度, 纬度]` 返回 GCJ-02。演示酒店名用于页面展示，路线需选公开地标、准确地址或授权位置。[高德坐标转换](https://lbs.amap.com/api/webservice/guide/api/convert) · [高德路线](https://lbs.amap.com/api/webservice/guide/api/newroute) · [高德天气](https://lbs.amap.com/api/webservice/guide/api/weatherinfo) · [高德路况](https://lbs.amap.com/api/webservice/guide/api/trafficstatus/)
 
 ### 通用旅行适配器
@@ -120,7 +122,7 @@ WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记�
 
 ## H5 联调样例
 
-前端 `frontend/` 启动时请求 `GET /api/site`，获取 `amap_js_key`、`amap_js_proxy_url`、城市和上传限制。安全密钥、Web 服务 Key 与模型密钥只留在服务端；未配置 JS Key 时地图自动降级为静态示意图。
+前端 `frontend/` 启动时请求 `GET /api/site`，获取 `amap_js_key`、`amap_js_proxy_url`、城市和上传限制。安全密钥、Web 服务 Key 与模型密钥只留在服务端；未配置 JS Key 时地图显示静态示意图。已配置 Key 且 SDK 加载失败时，地图卡提供重试。
 
 在项目根目录使用现有 `lang_env`。沿用 [本地运行](README.md#本地运行) 的 `$hotelPython` 与 `PYTHONPATH` 设置，在一个终端启动带有效演示入住的服务，另一个终端执行请求脚本。
 

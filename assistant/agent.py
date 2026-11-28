@@ -87,11 +87,18 @@ def travel_intent(question):
     if any(word in question for word in ("天气", "气温", "下雨", "温度", "降雨", "晴吗")):
         forecast = any(word in question for word in ("明天", "后天", "未来", "预报", "这几天"))
         return "weather", {"forecast": True} if forecast else {}
+    normalized = question.rstrip("。？?！!")
     nearby = re.fullmatch(
         r"(?:请|帮我)?(?:查找|搜索|推荐|找)(?:一下)?(.{1,80}?)(?:附近|周边)的?(.{1,80})",
-        question.rstrip("。？?！!"),
+        normalized,
     )
     if nearby:
         near, keyword = (part.strip() for part in nearby.groups())
         return "places", {"near": near, "keyword": keyword, "category": place_category(keyword)}
+    enquiry = re.fullmatch(r"(.{1,80}?)(?:附近|周边)(?:有(?:没有)?)(?:什么|哪些)?(.{1,80})", normalized)
+    if enquiry:
+        near, keyword = (part.strip() for part in enquiry.groups())
+        category = place_category(keyword)
+        if category != "any":
+            return "places", {"near": near, "keyword": keyword, "category": category}
     return None, {}

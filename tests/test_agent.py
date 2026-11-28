@@ -20,3 +20,10 @@ class AgentRoutingTest(unittest.TestCase):
             route_intent("从大堂到博物馆怎么走？"),
             Intent("travel", "route", {"origin": "大堂", "destination": "博物馆"}),
         )
+
+    def test_nearby_food_question_routes_to_place_search(self):
+        self.assertEqual(
+            route_intent("钟楼附近有什么美食？"),
+            Intent("travel", "places", {"near": "钟楼", "keyword": "美食", "category": "food"}),
+        )
+        self.assertEqual(route_intent("酒店附近有哪些客房设施？"), Intent("hotel"))

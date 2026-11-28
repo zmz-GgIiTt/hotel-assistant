@@ -152,7 +152,7 @@ frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'
 | `answer` | `message`、`sources[]`、`reply_id` | 正文 + 来源 + 纠错 |
 | `unanswered` | `message` | 中性提示 |
 | `travel` | `message`、`travel{summary,source,observed_at,stale}`、`places[]`、`media[]`、`map` | 摘要 + 地点/路线卡 |
-| `clarify` | `message`、`travel_kind`、`select_field`、`places[]` | 候选按钮或聚焦输入 |
+| `clarify` | `message`、`travel_kind`、`select_field`、`places[]`、`travel_request` | 候选按钮或补充说明 |
 | `restricted` | `message` | 提示 + 演示入口 |
 | `navigate` | `target` | 打开对应页面 |
 | `draft` | `draft{id,version,service,quantity,note,room,expires_at}` | 确认卡 |
@@ -180,9 +180,9 @@ SQLite： {title, updated_at}
 - 图片加载失败：隐藏 `<img>`，显示地名首字占位，不隐藏地点卡。
 - 距离字段存在时显示「约 420 米」，缺失不占位。
 - 地点卡操作：
-  - 主按钮「路线」：发送 `{travel:{kind:"route", mode:"walking", destination:{place_id:id}}}`。
+  - 主按钮「路线」发送步行查询，终点为该地点的 POI ID，起点使用当前已选地点或已授权坐标。
   - 次按钮「设为起点」：写入 `state.assistant.origin`，输入区显示 chip，下一次路线请求携带。
-- 候选选择（`clarify`）：保留原 `travel` 参数，替换 `near` 为 `{place_id}` 后重发；`select_field` 为 `destination`/`origin` 时聚焦对应输入，不自动请求。
+- 候选选择使用当前卡片对应的 `travel_request`。用 `{place_id}` 替换 `select_field` 指向的 `near`、`destination` 或 `origin` 后重发。
 
 ### 4.5 路线与地图
 
@@ -255,30 +255,7 @@ async function apiForm(path, form) {
 
 ### 5.3 地图加载器
 
-```js
-let mapSdk = null;
-function loadMapSdk(site) {
-  if (!site.amap_js_key) return Promise.reject(new Error("未配置地图"));
-  if (mapSdk) return mapSdk;
-  if (site.amap_js_proxy_url) {
-    window._AMapSecurityConfig = { serviceHost: site.amap_js_proxy_url };
-  }
-  mapSdk = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://webapi.amap.com/maps?v=2.0&key=" + encodeURIComponent(site.amap_js_key);
-    script.async = true;
-    script.onload = () => window.AMap ? resolve(window.AMap) : reject(new Error("地图加载失败"));
-    script.onerror = () => reject(new Error("地图加载失败"));
-    setTimeout(() => reject(new Error("地图加载超时")), 8000);
-    document.head.append(script);
-  });
-  return mapSdk;
-}
-```
-
-- `_AMapSecurityConfig` 必须在脚本加载前设置；由 `app.js` 动态插入脚本，避免额外内联代码。
-- 若安全密钥代理未配置，SDK 仍可加载底图与标记，但受安全密钥保护的服务请求会失败；此时仍按加载失败处理，展示静态示意图。
-- 失败后同一页面不重试，直接显示静态示意图。
+加载器按需插入高德脚本。`_AMapSecurityConfig` 在插入前设置；同一页面的并发请求共用一个正在加载的 Promise。加载失败或超时会清理脚本和失败状态，已配置 Key 的地图卡显示示意图和「重试地图」。加载后仅在卡片仍连接页面时创建地图。代理的部署要求见 [前端联调说明](../AGENT_RAG.md#h5-联调样例)。
 
 ### 5.4 地图渲染与销毁
 
@@ -345,7 +322,7 @@ mountMap(container, map):
 | 上传 413/415 | 就地红色提示 | 重新选择文件 |
 | 上传 429 | 「本入住暂存图片已达上限」 | 先发送或等待过期 |
 | 附件过期 404 | 「图片已过期」 | 移除并重新上传 |
-| 地图加载失败 | 静态示意图 | 无 |
+| 地图加载失败 | 静态示意图 | 已配置地图 Key 时可原卡重试 |
 | 定位拒绝 | 「可手动输入起点」 | 聚焦输入 |
 | 旅行上游失败 | `travel.message` 或 stale 标记 | 稍后重试 |
 | 无地点结果 | 「没有找到匹配地点」 | 改关键词 |
