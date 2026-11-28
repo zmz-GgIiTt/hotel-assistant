@@ -120,6 +120,8 @@ WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记�
 
 ## H5 联调样例
 
+前端 `frontend/` 启动时请求 `GET /api/site`，获取 `amap_js_key`、`amap_js_proxy_url`、城市和上传限制。安全密钥、Web 服务 Key 与模型密钥只留在服务端；未配置 JS Key 时地图自动降级为静态示意图。
+
 在项目根目录使用现有 `lang_env`。沿用 [本地运行](README.md#本地运行) 的 `$hotelPython` 与 `PYTHONPATH` 设置，在一个终端启动带有效演示入住的服务，另一个终端执行请求脚本。
 
 ```powershell

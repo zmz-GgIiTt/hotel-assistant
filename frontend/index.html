@@ -3,22 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#142d2a">
-  <title>酒店助手</title>
+  <meta name="theme-color" content="#123a32">
+  <meta name="description" content="酒店住客服务台：客房请求、服务进度、住店反馈与礼宾助手。">
+  <title>酒店助手 · 住客服务</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#app">跳到主要内容</a>
   <header class="site-header">
-    <a class="brand" href="/"><span aria-hidden="true">▦</span> 酒店助手</a>
+    <a class="brand" href="/" aria-label="酒店助手 住客服务">
+      <span class="brand-mark" aria-hidden="true">H</span>
+      <span class="brand-text">酒店助手<small>GUEST SERVICES</small></span>
+    </a>
     <span id="identity" class="badge">正在连接</span>
   </header>
   <main id="app" class="container" aria-busy="true">
-    <p>正在加载酒店服务…</p>
+    <p class="loading">正在加载酒店服务…</p>
   </main>
   <footer class="site-footer">
-    <a href="/">住客服务</a>
-    <a href="/admin">酒店工作台</a>
+    <p>酒店助手 · 在住服务台</p>
+    <nav aria-label="页面导航">
+      <a href="/">住客服务</a>
+      <a href="/admin">酒店工作台</a>
+    </nav>
   </footer>
 </body>
 </html>

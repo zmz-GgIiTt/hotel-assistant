@@ -31,7 +31,7 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 
 项目启动时自动加载根目录的 `.env`。首次配置可复制 `.env.example` 为 `.env`，并按需填入工作台密钥、模型或旅行接口。Shell 或部署平台设置的同名环境变量优先。`--host` 和 `--port` 可覆盖监听配置，SQLite 文件仍由 `--db` 指定。
 
-真实密钥放在本地 `.env` 中，Git 只跟踪空密钥模板 `.env.example`。生成模型和旅行数据选项见 [Agent 与 RAG](AGENT_RAG.md)。
+真实密钥放在本地 `.env` 中，Git 只跟踪空密钥模板 `.env.example`。生成模型和旅行数据选项见 [Agent 与 RAG](AGENT_RAG.md)。高德 H5 地图需要 `HOTEL_AMAP_JS_KEY` 与可选的 `HOTEL_AMAP_JS_PROXY_URL`；服务端通过 `GET /api/site` 只下发 JS Key、代理地址和上传限制，安全密钥与 Web 服务 Key 不下发。
 
 ## 两种扫码身份
 
