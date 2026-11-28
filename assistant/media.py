@@ -24,6 +24,7 @@ MIME_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 ATTACHMENT_ID = re.compile(r"[A-Za-z0-9_-]{24}")
 ATTACHMENT_TTL = 15 * 60
 MAX_ACTIVE = 8
+MAX_PER_MESSAGE = 3
 
 
 def read_image_form(content_type, size, read):
@@ -164,8 +165,8 @@ class AttachmentStore:
         return {"id": attachment_id, "mime_type": "image/jpeg", "expires_at": expires}
 
     def resolve(self, token, ids):
-        if not isinstance(ids, list) or not 1 <= len(ids) <= 3:
-            raise Problem(400, "每条消息可引用 1 至 3 张图片")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_PER_MESSAGE:
+            raise Problem(400, f"每条消息可引用 1 至 {MAX_PER_MESSAGE} 张图片")
         if any(not isinstance(value, str) or not ATTACHMENT_ID.fullmatch(value) for value in ids):
             raise Problem(400, "图片附件 ID 格式有误")
         with self.store.connection() as db:

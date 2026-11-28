@@ -15,7 +15,7 @@ from assistant.amap import PHOTO_HOSTS
 from assistant.embeddings import EmbeddingError, EmbeddingsClient
 from assistant.graph_search import GraphSearch
 from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError
-from assistant.media import read_image_form
+from assistant.media import ATTACHMENT_TTL, MAX_ACTIVE, MAX_IMAGE_BYTES, MAX_PER_MESSAGE, read_image_form
 from assistant.service import Assistant
 from backend.config import load_local_config
 from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
@@ -24,6 +24,18 @@ from backend.store import CATALOG, STAGES, TEAMS, Problem, Store, integer, text
 ROOT = Path(__file__).resolve().parent.parent
 DEMO_CODE = "demo-room-305"
 PHOTO_ORIGINS = " ".join(f"https://{host}" for host in PHOTO_HOSTS)
+# AMap JS 2.x uses eval-based plugin loading and an inline javascript: probe, so the
+# map requires 'unsafe-eval'/'unsafe-inline'. All app output still goes through textContent.
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.amap.com; "
+    "style-src 'self' 'unsafe-inline' https://*.amap.com; "
+    f"img-src 'self' blob: data: https://*.amap.com https://*.autonavi.com http://webapi.amap.com {PHOTO_ORIGINS}; "
+    "font-src 'self' data: https://*.amap.com; "
+    "connect-src 'self' https://*.amap.com https://*.autonavi.com; "
+    "worker-src 'self' blob:; "
+    "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"
+)
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/admin": ("index.html", "text/html; charset=utf-8"),
@@ -56,8 +68,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         f"default-src 'self'; img-src 'self' blob: {PHOTO_ORIGINS}; frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Security-Policy", CSP)
         if cookie is not None:
             header = f"hotel_session={cookie}; Path=/; HttpOnly; SameSite=Strict"
             if not cookie:
@@ -147,6 +158,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/catalog" and not write:
             self.json({"services": CATALOG, "stages": STAGES})
+            return
+        if path == "/api/site" and not write:
+            self.json({
+                "demo": self.server.demo,
+                "city": os.environ.get("HOTEL_CITY", ""),
+                "amap_js_key": os.environ.get("HOTEL_AMAP_JS_KEY", ""),
+                "amap_js_proxy_url": os.environ.get("HOTEL_AMAP_JS_PROXY_URL", ""),
+                "upload": {
+                    "max_bytes": MAX_IMAGE_BYTES,
+                    "max_active": MAX_ACTIVE,
+                    "max_per_message": MAX_PER_MESSAGE,
+                    "ttl_seconds": ATTACHMENT_TTL,
+                },
+            })
             return
         if path == "/api/requests":
             data = self.body() if write else None

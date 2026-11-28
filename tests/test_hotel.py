@@ -3,6 +3,7 @@
 import http.cookiejar
 import importlib.util
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -394,6 +395,33 @@ class HotelTest(unittest.TestCase):
             self.request("/api/assistant/chat", {"message": "从酒店到博物馆怎么走？"})
             self.assertEqual(calls[-1]["kind"], ["route"])
             self.assertEqual(calls[-1]["destination"], ["博物馆"])
+
+    def test_site_settings_are_public_but_secrets_stay_server_side(self):
+        settings = {
+            "HOTEL_AMAP_JS_KEY": "js-public-key",
+            "HOTEL_AMAP_JS_PROXY_URL": "https://hotel.example.com/_AMapService",
+            "HOTEL_AMAP_JS_SECURITY_CODE": "security-code-must-stay",
+            "HOTEL_AMAP_WEB_KEY": "web-service-secret",
+            "HOTEL_CITY": "西安市",
+        }
+        with patch.dict(os.environ, settings):
+            site = self.request("/api/site")
+            with self.client.open(self.url + "/", timeout=4) as page:
+                csp = page.headers.get("Content-Security-Policy", "")
+        self.assertEqual(site["amap_js_key"], "js-public-key")
+        self.assertEqual(site["amap_js_proxy_url"], settings["HOTEL_AMAP_JS_PROXY_URL"])
+        self.assertEqual(site["city"], "西安市")
+        self.assertEqual(site["upload"], {
+            "max_bytes": 5 * 1024 * 1024, "max_active": 8,
+            "max_per_message": 3, "ttl_seconds": 900,
+        })
+        serialized = json.dumps(site)
+        self.assertNotIn(settings["HOTEL_AMAP_JS_SECURITY_CODE"], serialized)
+        self.assertNotIn(settings["HOTEL_AMAP_WEB_KEY"], serialized)
+        for origin in ("https://*.amap.com", "https://*.autonavi.com"):
+            self.assertIn(origin, csp)
+        self.assertIn("'unsafe-eval'", csp)
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
 
 
 if __name__ == "__main__":
