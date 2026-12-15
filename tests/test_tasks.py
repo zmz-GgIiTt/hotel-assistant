@@ -110,6 +110,15 @@ class TasksTest(unittest.TestCase):
         self.assertEqual(latest["items"][1]["quantity"], 2)
         self.assertEqual(self.tickets(), [])
 
+    def test_cleaning_and_additional_towels_share_one_draft(self):
+        first = self.chat("房间保洁一下，能不能再拿两条干净的浴巾")["draft"]
+        self.assertEqual(first["items"], [{"service": "cleaning", "quantity": 1},
+                                          {"service": "towels", "quantity": 2}])
+        latest = self.chat("再帮我送一条浴巾")["draft"]
+        self.assertEqual(latest["items"][1]["quantity"], 3)
+        self.assertEqual(latest["id"], first["id"])
+        self.assertEqual(self.tickets(), [])
+
     def test_same_booking_different_session_and_expiry(self):
         self.query.return_value = {"summary": "地点", "places": PLACES}
         draft = self.chat("送两条毛巾")["draft"]

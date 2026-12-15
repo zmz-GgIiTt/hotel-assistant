@@ -30,7 +30,7 @@ PRICE = re.compile("多少钱|收费|付费|免费|价格|花钱|要钱|怎么�
 AMOUNT = re.compile(rf"({NUMBER})\s*(?:{UNIT})?")
 CHANGE = re.compile(r"换成|改为|改成|变成|再加|加上|追加|增加|再来|多送|加|取消|不要|不用|去掉|少送|减少")
 CANCEL = re.compile(r"^(?:全部|都)?(?:算了|取消|不用了|不要了|取消草稿|取消申请|取消客房服务)[吧了]?$")
-WANTS = re.compile(r"送|打扫|帮忙清洁|给|需要|我想要|我要|安排|来|拿|补|麻烦|请|申请|要[一两二三四五六七八九十\d]")
+WANTS = re.compile(r"送|打扫|帮忙清洁|(?:清洁|保洁)(?:一下|下|一次)(?:吧|好吗|可以吗)?$|给|需要|我想要|我要|安排|来|拿|补|麻烦|请|申请|要[一两二三四五六七八九十\d]")
 UNITS = {"water": "瓶", "towels": "条", "slippers": "双", "cleaning": "次"}
 
 
@@ -125,7 +125,7 @@ def change(items, name, count, phrase):
     if count is not None and items.get(name):
         if re.search("少送|减少", phrase):
             count = items[name] - count
-        elif not NEW_AMOUNT.search(phrase) and re.search("增加|再加|加|再送|追加|再来|多送|再拿", phrase):
+        elif not NEW_AMOUNT.search(phrase) and re.search("加|再(?:帮我|给我)?(?:送|拿|来|给)|多送", phrase):
             count += items[name]
     items[name] = count
 

@@ -83,6 +83,26 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(plan.tasks[0].kind, "hotel")
 
     @patch("assistant.planner.model_plan")
+    def test_arrival_context_and_hotel_facilities_skip_model(self, model):
+        for question, kind in (("还没到办理入住时间，能寄存行李吗", "hotel"),
+                               ("刚才要的浴巾怎么还没到", "requests"),
+                               ("客房热水如何打开", "hotel"), ("儿童床怎么借", "hotel")):
+            plan, source = route_with_source(question)
+            self.assertEqual([t.kind for t in plan.tasks], [kind])
+            self.assertEqual(source, "rules")
+        model.assert_not_called()
+
+    def test_compound_weather_search_and_duration(self):
+        plan = rules("查下雨吗和附近有什么美食，再问走路过去用时多少分钟")
+        self.assertEqual([t.kind for t in plan.tasks], ["weather", "places", "route"])
+        self.assertEqual(plan.tasks[1].params["near"], "酒店")
+        self.assertEqual(plan.tasks[2].after, 1)
+        self.assertEqual(plan.tasks[2].params, {"mode": "walking"})
+        self.assertEqual(rules("再帮我查栈桥周边景点").tasks[0].params["near"], "栈桥")
+        for phrase in ("到小青岛大约需要几分钟", "去小青岛步行有多远", "去小青岛打车时间"):
+            self.assertEqual(rules(phrase).tasks[0].params["destination"], "小青岛")
+
+    @patch("assistant.planner.model_plan")
     def test_model_cannot_drop_duplicate_tasks_or_rewrite_room_quantities(self, model):
         model.return_value = rules("今天天气，推荐附近景点")
         _, source = route_with_source("今天天气，明天天气，想出门逛逛")

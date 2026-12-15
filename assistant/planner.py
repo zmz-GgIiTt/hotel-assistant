@@ -42,15 +42,26 @@ class Plan(BaseModel):
 
 
 CHOICE = re.compile(r"第([一二三四五六七八九十两\d]+)(?:个|家|处|项|条|$)")
-DURATION = re.compile(r"(?:大概|大约|需要|要|得|得用|用时)?(?:多长时间|多久|几分钟|多少分钟|多远)")
-NEAR = re.compile(r"(?:附近|周边).{0,26}?(景点|景区|美食|小吃|餐厅|餐馆|饭店|海鲜|咖啡|公园)")
-SPLIT = re.compile(
-    r"[，,。；;！？?!、\n]+|(?:然后|顺便|另外(?!付费|收费|花钱|要钱|计费)|同时|并且|还有|以及|再帮我|接着)"
-    r"|(?<=.)(?=再(?:帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况))"
-    r"|(?:和|并)(?=(?:帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况))"
+DURATION = re.compile(
+    r"(?:大概|大约)?(?:需要|要|得用|得|用时|有)?(?:多长时间|多久|几分钟|多少分钟|多远)"
+    r"|(?<=步行|走路|打车|开车|驾车|坐车)时间"
 )
-KNOWN_HOTEL = re.compile(r"早餐|退房|行李|寄存|无线|wifi|上网|入住|停车|健身房|泳池|餐厅|房费|热水器|叫醒|洗衣", re.I)
-PROGRESS = re.compile(r"工单|服务进度|请求进度|催一下|催单|没送[来达过到]|还没到|刚.{0,12}单.{0,8}送到")
+NEAR = re.compile(r"(?:附近|周边).{0,26}?(景点|景区|美食|小吃|餐厅|餐馆|饭店|海鲜|咖啡|公园)")
+SEARCH_PREFIX = re.compile(
+    r"^(?:请问|请|我想|想|能不能|帮我|帮忙|找个|找一下|查一下|查找|查查|查询|查|推荐|看看|看|找|搜索|搜|"
+    r"几个|一个|一下|个|家|先|再|问)+"
+)
+NEXT_ACTION = r"帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况"
+SPLIT = re.compile(
+    r"[，,。；;！？?!、\n]+|(?:然后|顺便|另外(?!付费|收费|花钱|要钱|计费)|同时|并且|还有|以及|接着)"
+    rf"|(?<=.)(?=再(?:{NEXT_ACTION}))"
+    rf"|(?:和|并)(?=(?:{NEXT_ACTION}|周边|附近))"
+)
+KNOWN_HOTEL = re.compile(r"早餐|退房|行李|寄存|无线|wifi|上网|入住|停车|健身房|泳池|餐厅|房费|热水|叫醒|洗衣|儿童床|婴儿床", re.I)
+PROGRESS = re.compile(
+    r"工单|服务进度|请求进度|催一下|催单|没送[来达过到]|刚.{0,12}单.{0,8}送到"
+    rf"|(?:{NAMES}|物品|东西|服务|申请的|叫的).{{0,12}}还没到"
+)
 WALK = re.compile(r"步行|走路|走过去|走到")
 REFERENCE = {"", "过去", "去", "那里", "那儿", "景点", "这个地方", "从酒店", "从酒店出发", "路上", "路程"}
 MODES = {"打车": "driving", "驾车": "driving", "开车": "driving", "坐车": "driving",
@@ -90,14 +101,14 @@ def classify(phrase, active):
         food = keyword in ("美食", "小吃", "餐厅", "餐馆", "饭店", "海鲜", "咖啡")
         if re.search(r"带孩子|亲子|小孩", phrase):
             keyword = "亲子" if not food else "亲子餐厅"
-        label = re.sub(r"^(?:请问|请|我想|想|能不能|帮我|帮忙|找个|找一下|查一下|查找|查查|推荐|看看|看|找|搜索|搜|几个|一个|一下|个|家|先)+", "", phrase[:near.start()])
+        label = SEARCH_PREFIX.sub("", phrase[:near.start()])
         return Task(kind="places", text=phrase, params={
             "keyword": keyword, "near": label or "酒店", "category": "food" if food else "scenic",
         })
     if DURATION.search(phrase) and re.search("去|到|车|步行|走路|路程|路上", phrase):
         cut = DURATION.split(phrase, 1)[0]
         cut = re.sub("打车|开车|驾车|坐车|步行|走路|一下|看看|帮我|查询|查|请问|走(?=到|过去)", "", cut)
-        cut = re.sub("^(?:再|想|我想|先)", "", cut)
+        cut = re.sub("^(?:再|想|我想|先|看|问)+", "", cut)
         endpoints = re.search(r"从(.+?)(?:到|去|至)(.+)", cut)
         dest = re.search(r"(?:去|到|至)(.+)", cut)
         params = {"mode": mode_for(phrase) or "driving"}
@@ -128,7 +139,7 @@ def rules(message, active=False):
     # Keep a leading noun with its modifier ("拖鞋再给我加两双").
     merged = []
     for part in parts:
-        if merged and part.startswith("再") and re.fullmatch(rf"(?:{NAMES}|麻烦|请|帮我)", merged[-1]):
+        if merged and part.startswith("再") and re.fullmatch(rf"(?:{NAMES}|麻烦|请|帮我|能|能不能|可以|可不可以|能否)", merged[-1]):
             merged[-1] += part
         else:
             merged.append(part)
@@ -231,11 +242,10 @@ def model_plan(prefix, message, active):
 def route_with_source(message, active=False):
     """Return the executed plan and its origin without storing the guest message."""
     initial = rules(message, active)
-    ambiguous = any(t.kind == "hotel" and not (KNOWN_HOTEL.search(t.text) or PRICE.search(t.text))
-                    for t in initial.tasks)
-    if not ambiguous:
+    required = Counter(t.kind for t in initial.tasks
+                       if t.kind != "hotel" or KNOWN_HOTEL.search(t.text) or PRICE.search(t.text))
+    if required.total() == len(initial.tasks):
         return initial, "rules"
-    required = Counter(t.kind for t in initial.tasks if t.kind != "hotel" or KNOWN_HOTEL.search(t.text) or PRICE.search(t.text))
     original = next((t for t in initial.tasks if t.kind == "room"), None)
     attempted = False
     for prefix, source in (("HOTEL_QWEN", "qwen"), ("HOTEL_DEEPSEEK", "deepseek")):
