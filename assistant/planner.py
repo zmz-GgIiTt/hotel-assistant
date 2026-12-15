@@ -4,6 +4,7 @@ import json
 import os
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -135,13 +136,15 @@ def rules(message, active=False):
     return Plan(tasks=tasks)
 
 
-INSTRUCTION = """你是酒店任务提取器。仅返回 JSON {"tasks":[{"kind":"…","text":"原话片段","params":{}}]}。
-kind 可选 hotel、weather、places、traffic、route、room、feedback、requests、request、clarify。
-places 可有 keyword、near、category(food/scenic/any)。route 可有 origin、destination、mode(walking/driving)，
-依赖同句地点搜索时用任务字段 after 指向先前 places 的下标（从0开始）。weather 可填布尔 forecast，traffic 可有 road 或 near。
-客房物品合并为一个 room，params.phrases 是住客原话片段的列表，保留数量、修改和取消字样。
-新申请物品时可提供 params.items，格式为 [{"service":"water","quantity":2}]，service 可为 water、towels、cleaning 或 slippers。
-不执行订单，不虚构数量和地点，无法判断时选 clarify。最多八项。"""
+INSTRUCTION = """你是酒店助手的意图路由器，只提取用户明确要求的任务，输出一个 JSON 对象 {"tasks":[{"kind":"任务类型","text":"原文片段","params":{}}]}。
+每个 text 必须从 message 连续原样复制。按请求顺序输出，最多八项。只做分类，不回复用户、不编造问题、不追加追问。禁止执行工单。
+hotel 酒店资料问答。requests 查看之前申请的服务、催单、物品送达进度。feedback 投诉或建议。request 打开服务菜单。这些类型 params 为空对象。
+places 找地点。keyword、near 从原文摘取，未提到中心可省略 near。餐馆、咖啡和吃喝的 category 为 food，景点为 scenic，其余为 any。
+route 怎么去或问路程用时，mode 步行是 walking，坐车是 driving。origin、destination 用原文地名。若去的是本句搜索结果，省略 destination，用任务字段 after 指向 places 的下标，从 0 开始。
+traffic 仅限道路拥堵查询，使用 road 或 near。weather 查天气，明天用 forecast 布尔值 true。
+room 申请或修改客房用品或清洁，合并为一项，params.phrases 列出原文中的服务片段，完整保留数量、否定和修改词。已有草稿由服务端处理。只有完全无法理解时才单独输出 clarify。
+示例「中山路哪儿能喝茶，再拿一条毛巾」输出 {"tasks":[{"kind":"places","text":"中山路哪儿能喝茶","params":{"keyword":"茶","near":"中山路","category":"food"}},{"kind":"room","text":"拿一条毛巾","params":{"phrases":["拿一条毛巾"]}}]}。
+示例「台东有啥小吃，打车过去几分钟」输出 {"tasks":[{"kind":"places","text":"台东有啥小吃","params":{"keyword":"小吃","near":"台东","category":"food"}},{"kind":"route","text":"打车过去几分钟","params":{"mode":"driving"},"after":0}]}。"""
 
 
 def model_plan(prefix, message, active):
@@ -151,7 +154,10 @@ def model_plan(prefix, message, active):
         return None
     key = os.environ.get(prefix + "_KEY")
     try:
-        result = httpx.post(url, timeout=6, follow_redirects=False,
+        local = urlsplit(url).hostname in {"127.0.0.1", "localhost", "::1"}
+        # Local model loading and generation can exceed the remote timeout.
+        timeout = httpx.Timeout(60, connect=2) if local else 6
+        result = httpx.post(url, timeout=timeout, trust_env=not local, follow_redirects=False,
             headers={"Authorization": f"Bearer {key}"} if key else {},
             json={"model": model, "temperature": 0, "max_tokens": 800,
                   "response_format": {"type": "json_object"},

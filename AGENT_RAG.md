@@ -35,6 +35,20 @@
 }
 ```
 
+### 本机 Qwen2.5 路由
+
+在项目根目录设置下列配置。Ollama 服务使用本机地址，应用通过 Chat Completions 接口调用模型。Docker 内的回环地址指向容器自身，需要另配可访问的服务地址。
+
+```dotenv
+HOTEL_QWEN_URL=http://127.0.0.1:11434/v1/chat/completions
+HOTEL_QWEN_MODEL=qwen2.5:latest
+HOTEL_QWEN_KEY=
+```
+
+明确的请求继续走规则。遇到规则无法判定的问法时，模型从原话提取任务、参数和依赖。模型只能生成计划，后端校验后才会查询工具或保存待确认草稿。本机接口直连，连接超时 2 秒，读取超时 60 秒，给首次加载预留时间。远程接口保留 6 秒超时。清空 `HOTEL_QWEN_URL` 可停用本地模型路由。酒店知识生成和 BGE-M3 向量配置独立。
+
+在 `lang_env` 环境执行 `python -m assistant.examples.ollama_smoke`。脚本使用临时入住数据、真实 Ollama 推理和模拟旅行结果，关闭其他模型接口。三个问句都包含规则无法识别的片段，分别检查服务进度、地点与步行路线依赖、美食搜索与送水草稿。仅跑 `assistant.evaluate` 的规则回归无法验证模型是否参与。Qwen3-8B 的 LoRA 配置仅供后续训练，运行助手时不会加载。
+
 ### 可选模型与索引
 
 - `HOTEL_QWEN_URL/MODEL/KEY` 和 `HOTEL_DEEPSEEK_URL/MODEL/KEY` 分别对应两套配置，具体键名见 `.env.example`。URL 为完整 Chat Completions 地址。启用时会发送住客文字与是否有草稿，模型只返回任务计划。Pydantic 校验任务、顺序和参数，服务数量须与原句一致。模型无效时尝试下一级，最终保留规则结果。不要向未经批准的端点发送住客信息。
