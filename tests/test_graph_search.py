@@ -44,7 +44,7 @@ class GraphSearchTest(unittest.TestCase):
         graph = Mock()
         graph.run.return_value = []
         embeddings = Mock(model="fixture", dimensions=2)
-        search = GraphSearch(graph, embeddings, "demo-xian")
+        search = GraphSearch(graph, embeddings, "demo-qingdao")
         search.retrieve('早餐" OR 住客', vector=False)
         query, params = graph.run.call_args.args
         self.assertIn("hotel_public_chunk_text", query)
@@ -52,3 +52,40 @@ class GraphSearchTest(unittest.TestCase):
         self.assertEqual(params["visibility"], "public")
         self.assertTrue(params["value"].startswith(lucene_phrase('早餐" OR 住客') + " OR "))
         embeddings.embed.assert_not_called()
+
+
+    def test_milvus_matches_must_pass_current_graph_policy(self):
+        graph = Mock()
+        search = GraphSearch(graph, None, "demo-qingdao")
+        search.milvus = Mock()
+        search.milvus.search.return_value = [{"id": "f:1", "score": 0.95}]
+        graph.run.return_value = [{"chunk_id": "f:1", "score": 0.95}]
+        scope = {"publication_keys": ["f:1"], "replaced_documents": ["retired"]}
+        rows = search.vector_candidates("public", [0.7], scope)
+        self.assertEqual(rows[0]["chunk_id"], "f:1")
+        cypher, params = graph.run.call_args.args
+        self.assertIn("chunk.visibility = $visibility", cypher)
+        self.assertIn("active: true", cypher)
+        self.assertEqual(params["publication_keys"], ["f:1"])
+        self.assertEqual(params["visibility"], "public")
+
+    def test_milvus_isolated_collection_and_score(self):
+        from assistant.milvus_index import MilvusIndex
+        a = MilvusIndex("hotel-a", "v1", 2)
+        b = MilvusIndex("hotel-b", "v1", 2)
+        self.assertNotEqual(a.collection, b.collection)
+        a.client = Mock()
+        a.client.search.return_value = [[{"id": "breakfast", "distance": 0.8}]]
+        self.assertEqual(a.search([0, 1], "public"), [{"id": "breakfast", "score": 0.9}])
+        self.assertEqual(a.client.search.call_args.kwargs["filter"], 'visibility == "public"')
+
+    @patch("httpx.post")
+    def test_local_embedding_provider(self, post):
+        with patch.dict("os.environ", {"HOTEL_EMBEDDING_PROVIDER": "ollama"}):
+            client = EmbeddingsClient.from_environment()
+        post.return_value.json.return_value = {"embeddings": [[0.1]*1024]}
+        self.assertEqual(len(client.embed(["青岛"])[0]), 1024)
+        self.assertNotIn("Authorization", post.call_args.kwargs)
+        post.return_value.json.return_value = {"embeddings": [[]]}
+        with self.assertRaises(EmbeddingError):
+            client.embed(["青岛"])

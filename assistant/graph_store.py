@@ -14,7 +14,7 @@ from backend.config import load_local_config
 
 
 GRAPH_DIRECTORY = Path(__file__).with_name("cypher")
-DEMO_HOTEL_ID = "demo-xian"
+DEMO_HOTEL_ID = "demo-qingdao"
 
 
 def publication_parameters(scope):

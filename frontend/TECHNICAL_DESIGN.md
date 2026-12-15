@@ -5,6 +5,10 @@
 - 交付范围：`frontend/index.html`、`frontend/styles.css`、`frontend/app.js`，以及本文第 3 节列出的三处后端配合项
 - 约束：同源单页、无构建工具、无外部字体/图标库；所有文本经 `textContent` 输出
 
+## 青岛版联调补充
+
+2026-12-15 起，聊天组件按顺序渲染复合响应中的每个任务。多项草稿展示所有服务行，更新时提交整张清单。文字改口后旧表单失效。地点卡保留服务端提供的出行方式。语音输入先填编辑框，朗读由用户触发。详见[当前契约](../AGENT_RAG.md#响应和修改清单)。
+
 ## 1. 现状与差距
 
 | 能力 | 后端 | 现有前端 | 本轮动作 |
@@ -71,7 +75,7 @@ const state = {
 ```json
 {
   "demo": true,
-  "city": "西安市",
+  "city": "青岛市",
   "amap_js_key": "前端 JS API Key",
   "amap_js_proxy_url": "https://hotel.example.com/_AMapService",
   "upload": { "max_bytes": 5242880, "max_active": 8, "max_per_message": 3, "ttl_seconds": 900 }
@@ -171,7 +175,7 @@ SQLite： {title, updated_at}
 
 ```json
 {
-  "places": [{"id":"…","name":"…","address":"…","coordinates":[108.94,34.26],"source":"…","distance_m":420}],
+  "places": [{"id":"…","name":"…","address":"…","coordinates":[120.34,36.06],"source":"…","distance_m":420}],
   "media":  [{"url":"https://aos-cdn-image.amap.com/…","alt":"…","source":"…","place_id":"…"}]
 }
 ```
@@ -190,10 +194,10 @@ SQLite： {title, updated_at}
 {
   "map": {
     "coord_system": "GCJ-02",
-    "markers": [{"id":"start","label":"起点","coordinates":[108.948,34.259]}],
+    "markers": [{"id":"start","label":"起点","coordinates":[120.348,36.059]}],
     "route": {
       "mode": "walking",
-      "polyline": [[108.948,34.259],[108.95,34.26]],
+      "polyline": [[120.348,36.059],[120.35,36.06]],
       "steps": [{"instruction":"沿示例道路步行","distance_m":260}],
       "distance_m": 260, "duration_s": 240,
       "computed_at": "2026-11-27T14:32:00+08:00", "source": "高德"

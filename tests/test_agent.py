@@ -23,7 +23,7 @@ class AgentRoutingTest(unittest.TestCase):
 
     def test_nearby_food_question_routes_to_place_search(self):
         self.assertEqual(
-            route_intent("钟楼附近有什么美食？"),
-            Intent("travel", "places", {"near": "钟楼", "keyword": "美食", "category": "food"}),
+            route_intent("五四广场附近有什么美食？"),
+            Intent("travel", "places", {"near": "五四广场", "keyword": "美食", "category": "food"}),
         )
         self.assertEqual(route_intent("酒店附近有哪些客房设施？"), Intent("hotel"))

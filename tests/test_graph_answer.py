@@ -19,7 +19,7 @@ HOURS = {
 
 class GraphAnswerTest(unittest.TestCase):
     def setUp(self):
-        self.search = Mock(hotel_id="demo-xian")
+        self.search = Mock(hotel_id="demo-qingdao")
         self.search.retrieve.return_value = [{**HOURS, "aliases": ["早餐"]}]
         self.grounding = Mock()
         self.grounding.select_evidence.return_value = None
@@ -29,7 +29,7 @@ class GraphAnswerTest(unittest.TestCase):
         self.search.store.expand_evidence.return_value = [FLOOR, HOURS]
         answer, rows = self.answerer.answer("早餐在哪层、几点结束？", resident=False)
         self.search.store.expand_evidence.assert_called_once_with(
-            "demo-xian", [HOURS["chunk_id"]], resident=False, scope=None,
+            "demo-qingdao", [HOURS["chunk_id"]], resident=False, scope=None,
         )
         self.assertEqual(rows, [FLOOR, HOURS])
         self.assertIn("一层", answer)

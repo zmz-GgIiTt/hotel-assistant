@@ -8,10 +8,11 @@ from assistant.graph_store import GraphStoreError
 from assistant.knowledge import DEMO_ARTICLES, GroundedAnswer, normalize, retrieve
 from assistant.knowledge_publish import KnowledgePublisher
 from assistant.media import AttachmentStore
+from assistant.room import SCHEMA, RoomAgent
 from assistant.travel import TravelProvider
 from assistant.vision import VisionClient, VisionError
 from assistant.workflow import ChatWorkflow
-from backend.store import CATALOG, Problem, integer, now, text
+from backend.store import Problem, integer, now, text
 
 
 def travel_point(fields, name):
@@ -73,12 +74,14 @@ class Assistant:
                 );
                 INSERT OR IGNORE INTO travel_policy VALUES (1, 20, 300, 1800);
             """)
+            db.executescript(SCHEMA)
             if demo and not db.execute("SELECT 1 FROM knowledge LIMIT 1").fetchone():
                 db.executemany(
                     "INSERT INTO knowledge (title, keywords, content, visibility, updated_at) VALUES (?, ?, ?, ?, ?)",
                     [(*article, now()) for article in DEMO_ARTICLES],
                 )
         self.publisher = KnowledgePublisher(store, graph_search, demo)
+        self.room = RoomAgent(store)
         self.workflow = ChatWorkflow(self)
 
     def chat(self, data, token):
@@ -221,55 +224,8 @@ class Assistant:
             "sources": sources,
         }
 
-    def new_draft(self, token, data):
-        details = self.store.validate_request(data)
-        with self.store.connection(write=True) as db:
-            stay = self.store.current_stay(db, token, required=True)
-            draft_id = secrets.token_urlsafe(18)
-            expires_at = min(now() + 600, stay["expires_at"])
-            db.execute(
-                "INSERT INTO assistant_drafts VALUES (?, ?, ?, ?, ?, 1, 'pending', ?, NULL)",
-                (draft_id, stay["id"], *details, expires_at),
-            )
-            row = db.execute("SELECT * FROM assistant_drafts WHERE id = ?", (draft_id,)).fetchone()
-        return self.draft_response(row, stay)
-
-    @staticmethod
-    def draft_response(row, stay):
-        draft = {key: row[key] for key in ("id", "service", "quantity", "note", "version", "expires_at")}
-        draft.update(title=CATALOG[row["service"]], room=stay["room"])
-        return {"kind": "draft", "message": "请确认将以下服务请求转达酒店。", "draft": draft}
-
     def draft_action(self, action, data, token):
-        draft_id = text(data, "id", 80)
-        version = integer(data, "version", 1, 2**31 - 1)
-        with self.store.connection(write=True) as db:
-            stay = self.store.current_stay(db, token, required=True)
-            row = db.execute("SELECT * FROM assistant_drafts WHERE id = ? AND stay_id = ?", (draft_id, stay["id"])).fetchone()
-            if row is None:
-                raise Problem(404, "找不到当前入住的请求草稿")
-            if row["version"] != version:
-                raise Problem(409, "草稿已改变，请确认最新版本")
-            if row["state"] == "submitted" and action == "confirm":
-                record = db.execute("SELECT * FROM requests WHERE id = ?", (row["request_id"],)).fetchone()
-                return self.store.request_view(db, record, stay["room"])
-            if row["state"] != "pending" or row["expires_at"] <= now():
-                raise Problem(409, "草稿已处理或过期，请重新发起请求")
-            if action == "cancel":
-                db.execute("UPDATE assistant_drafts SET state = 'canceled' WHERE id = ?", (draft_id,))
-                return {"ok": True}
-            if action == "revise":
-                details = self.store.validate_request(data)
-                db.execute(
-                    "UPDATE assistant_drafts SET service = ?, quantity = ?, note = ?, version = version + 1 WHERE id = ?",
-                    (*details, draft_id),
-                )
-                revised = db.execute("SELECT * FROM assistant_drafts WHERE id = ?", (draft_id,)).fetchone()
-                return self.draft_response(revised, stay)
-            details = (row["service"], row["quantity"], row["note"])
-            receipt = self.store.add_request(db, stay, details, "assistant", f"assistant:{draft_id}")
-            db.execute("UPDATE assistant_drafts SET state = 'submitted', request_id = ? WHERE id = ?", (receipt["id"], draft_id))
-            return receipt
+        return self.room.action(action, data, token)
 
     def report(self, data, token):
         reply_id = text(data, "reply_id", 80)

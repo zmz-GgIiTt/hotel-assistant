@@ -247,9 +247,9 @@ class HotelTest(unittest.TestCase):
 
     def test_guest_place_lookup_and_cached_place_contract(self):
         provider = self.server.assistant.travel
-        provider.city = "西安市"
+        provider.city = "青岛市"
         provider.amap = AMapClient("fixture-key")
-        message = {"message": "找西安钟楼附近的美食"}
+        message = {"message": "找五四广场附近的美食"}
         with patch.object(provider.amap, "get") as get:
             reply = self.request("/api/assistant/chat", message)
             self.assertEqual(reply["kind"], "restricted")
@@ -257,14 +257,14 @@ class HotelTest(unittest.TestCase):
 
             self.check_in()
             get.side_effect = [
-                {"pois": [{"id": "B1", "name": "西安钟楼", "cityname": "西安市", "location": "108.94,34.26"}]},
-                {"pois": [{"id": "B2", "name": "示例小吃", "cityname": "西安市", "location": "108.93,34.25"}]},
+                {"pois": [{"id": "B1", "name": "五四广场", "cityname": "青岛市", "location": "120.34,36.06"}]},
+                {"pois": [{"id": "B2", "name": "示例小吃", "cityname": "青岛市", "location": "120.33,36.05"}]},
             ]
             reply = self.request("/api/assistant/chat", message)
             self.assertEqual(reply["kind"], "travel")
             self.assertEqual(reply["places"][0]["id"], "B2")
             self.assertEqual(reply["map"]["coord_system"], "GCJ-02")
-            structured = {**message, "travel": {"kind": "places", "keyword": "美食", "near": "西安钟楼"}}
+            structured = {**message, "travel": {"kind": "places", "keyword": "美食", "near": "五四广场"}}
             self.assertEqual(self.request("/api/assistant/chat", structured), reply)
             self.assertEqual(get.call_count, 2)
 
@@ -273,22 +273,22 @@ class HotelTest(unittest.TestCase):
         provider = self.server.assistant.travel
         cases = [
             (
-                {"message": "钟楼附近有什么美食？"}, "near",
-                {"kind": "places", "near": "钟楼", "keyword": "美食", "category": "food"},
+                {"message": "五四广场附近有什么美食？"}, "near",
+                {"kind": "places", "near": "五四广场", "keyword": "美食", "category": "food"},
             ),
             (
-                {"message": "从钟楼到鼓楼的驾车路线"}, "origin",
-                {"kind": "route", "origin": "钟楼", "destination": "鼓楼", "mode": "driving"},
+                {"message": "从五四广场到栈桥的驾车路线"}, "origin",
+                {"kind": "route", "origin": "五四广场", "destination": "栈桥", "mode": "driving"},
             ),
             (
-                {"message": "钟楼附近路况", "travel": {"kind": "traffic", "near": "钟楼"}}, "near",
-                {"kind": "traffic", "near": "钟楼"},
+                {"message": "五四广场附近路况", "travel": {"kind": "traffic", "near": "五四广场"}}, "near",
+                {"kind": "traffic", "near": "五四广场"},
             ),
         ]
         for original, field, expected in cases:
             candidate = {
                 "kind": "clarify", "message": "请选择地标", "select_field": field,
-                "places": [{"id": "B1", "name": "钟楼"}],
+                "places": [{"id": "B1", "name": "五四广场"}],
             }
             with self.subTest(expected=expected), patch.object(provider, "query", return_value=candidate):
                 response = self.request("/api/assistant/chat", original)
@@ -297,9 +297,9 @@ class HotelTest(unittest.TestCase):
 
     def test_amap_cache_separates_modes_and_never_requests_crowd(self):
         provider = self.server.assistant.travel
-        provider.city = "西安市"
+        provider.city = "青岛市"
         provider.amap = AMapClient("fixture-key")
-        route = {"kind": "route", "origin": "钟楼", "destination": "鼓楼"}
+        route = {"kind": "route", "origin": "五四广场", "destination": "栈桥"}
         result = {"summary": "测试路线", "source": "Fixture", "observed_at": "2026-11-27T12:00:00+08:00"}
 
         def ask(travel):
@@ -309,7 +309,7 @@ class HotelTest(unittest.TestCase):
             self.assertEqual(ask(route)["kind"], "restricted")
             self.assertEqual(ask({"kind": "crowd"})["kind"], "message")
             self.check_in()
-            self.assertEqual(ask({"kind": "crowd", "destination": "钟楼"})["kind"], "message")
+            self.assertEqual(ask({"kind": "crowd", "destination": "五四广场"})["kind"], "message")
             fetch.assert_not_called()
             query.assert_not_called()
 
@@ -319,11 +319,11 @@ class HotelTest(unittest.TestCase):
                 self.assertFalse(ask(route)["travel"]["stale"])
                 ask({**route, "mode": "driving"})
                 self.assertEqual([call.args[-1] for call in query.call_args_list], ["walking", "driving"])
-            with patch("assistant.travel.monotonic", return_value=3000):
+            with patch("assistant.travel.monotonic", return_value=450):
                 query.side_effect = AMapError("10016")
                 self.assertTrue(ask(route)["travel"]["stale"])
 
-        invalid = {**route, "origin": {"coord_system": "WGS84", "coordinates": [True, 34.26]}}
+        invalid = {**route, "origin": {"coord_system": "WGS84", "coordinates": [True, 36.06]}}
         self.request("/api/assistant/chat", {"message": "测试", "travel": invalid}, status=400)
 
     def test_image_upload_and_vision_use_are_session_bound(self):
@@ -429,7 +429,7 @@ class HotelTest(unittest.TestCase):
             "HOTEL_AMAP_JS_PROXY_URL": "https://hotel.example.com/_AMapService",
             "HOTEL_AMAP_JS_SECURITY_CODE": "security-code-must-stay",
             "HOTEL_AMAP_WEB_KEY": "web-service-secret",
-            "HOTEL_CITY": "西安市",
+            "HOTEL_CITY": "青岛市",
         }
         with patch.dict(os.environ, settings):
             site = self.request("/api/site")
@@ -437,7 +437,7 @@ class HotelTest(unittest.TestCase):
                 csp = page.headers.get("Content-Security-Policy", "")
         self.assertEqual(site["amap_js_key"], "js-public-key")
         self.assertEqual(site["amap_js_proxy_url"], settings["HOTEL_AMAP_JS_PROXY_URL"])
-        self.assertEqual(site["city"], "西安市")
+        self.assertEqual(site["city"], "青岛市")
         self.assertEqual(site["upload"], {
             "max_bytes": 5 * 1024 * 1024, "max_active": 8,
             "max_per_message": 3, "ttl_seconds": 900,

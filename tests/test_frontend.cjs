@@ -41,20 +41,20 @@ test("historic candidate resubmits its own route parameters", () => {
   const { context, payloads, run } = setup();
   context.candidate = {
     kind: "clarify", select_field: "origin", travel_kind: "route",
-    travel_request: { kind: "route", mode: "driving", origin: "钟楼", destination: "鼓楼" },
-    places: [{ id: "POI_A", name: "钟楼" }],
+    travel_request: { kind: "route", mode: "driving", origin: "五四广场", destination: "栈桥" },
+    places: [{ id: "POI_A", name: "五四广场" }],
   };
   const card = run("responseCard(candidate)");
   run('state.assistant.travel = {kind: "weather"}');
   findButton(card, "选择").listeners.click();
   assert.deepEqual(payloads[0].travel, {
-    kind: "route", mode: "driving", origin: { place_id: "POI_A" }, destination: "鼓楼",
+    kind: "route", mode: "driving", origin: { place_id: "POI_A" }, destination: "栈桥",
   });
 });
 
 test("place route uses the currently selected origin", () => {
   const { context, payloads, run } = setup();
-  context.places = { kind: "travel", places: [{ id: "POI_B", name: "鼓楼" }] };
+  context.places = { kind: "travel", places: [{ id: "POI_B", name: "栈桥" }] };
   run('state.assistant.origin = {place_id: "POI_A"}');
   findButton(run("responseCard(places)"), "路线").listeners.click();
   assert.deepEqual(payloads[0].travel.origin, { place_id: "POI_A" });
@@ -78,4 +78,26 @@ test("map SDK clears a failed load and shares the next successful load", async (
   assert.equal(await pending, context.window.AMap);
   assert.equal(await run("loadMapSdk()"), context.window.AMap);
   assert.equal(scripts.length, 2);
+});
+
+
+test("compound answers display each result in order", () => {
+  const { run } = setup();
+  const card = run('responseCard({kind:"multi",tasks:[{result:{kind:"message",message:"路线不可用"}},{result:{kind:"clarify",message:"需要几瓶"}}]})');
+  assert.equal(card.children[0].children[0].textContent, "路线不可用");
+  assert.equal(card.children[1].children[0].textContent, "需要几瓶");
+});
+
+test("speech is user initiated and only fills the editor", () => {
+  const { context, payloads, run } = setup();
+  context.question = { value: "", maxLength: 500 };
+  context.notify = () => {};
+  assert.equal(run("voiceInput(question, {})"), null);
+  context.window.isSecureContext = true;
+  context.window.SpeechRecognition = class { start() {} };
+  const mic = run("voiceInput(question, {})");
+  mic.listeners.click();
+  run('state.assistant.recognition.onresult({results:[[{transcript:"送两瓶水"}]]})');
+  assert.equal(context.question.value, "送两瓶水");
+  assert.equal(payloads.length, 0);
 });

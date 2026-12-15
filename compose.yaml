@@ -1,0 +1,18 @@
+services:
+  hotel:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    environment:
+      HOTEL_ADMIN_KEY: ${HOTEL_ADMIN_KEY:?请先在本地设置工作台密钥}
+      HOTEL_REDIS_URL: redis://cache:6379/0
+    volumes:
+      - hotel-data:/srv/hotel/data
+    depends_on:
+      - cache
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+volumes:
+  hotel-data:

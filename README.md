@@ -1,6 +1,6 @@
 # 酒店助手
 
-这是一个可本地运行的扫码住客服务 H5 原型。工作区从设计文档起步，先建立入住、反馈和客房工单的基础前后端，再在同一应用接入机器人助手。
+青岛海岚酒店的手机扫码服务原型。住客可以在一句话里询问酒店规定、查询旅行路线和申请客房服务。助手按任务分别答复，客房请求经住客确认后才进入工作台。
 
 ## 本地运行
 
@@ -17,7 +17,7 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 
 以下链接使用默认端口 8000。若配置了其他端口，请使用启动时打印的地址。
 
-- [住客服务](http://127.0.0.1:8000/) 默认以游客进入，可点击「模拟客房入住码」体验住客权限。演示房间为 305，数据库使用 `data/demo.sqlite3`。
+- [住客服务](http://127.0.0.1:8000/) 默认以游客进入，可点击「模拟客房入住码」体验住客权限。演示房间为 305，数据库使用 `data/qingdao-demo.sqlite3`。
 - [酒店工作台](http://127.0.0.1:8000/admin) 的本机演示密钥为 `hotel-demo`。可签发客房码和前台码、分配工单、维护资料和审核问答。实际扫码时，用手机可达的域名或局域网地址打开工作台再生成二维码。本机环回地址只能在这台电脑访问。
 - 关闭演示模式运行时，通过环境变量 `HOTEL_ADMIN_KEY` 设置工作台密钥，数据库默认使用 `data/hotel.sqlite3`。需要在局域网演示时可指定 `--host 0.0.0.0` 并设置独立密钥。正式接入时应使用 HTTPS，设置 `HOTEL_SECURE_COOKIE=1`，以及酒店员工账号和预订系统。
 
@@ -26,6 +26,28 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 ```powershell
 & $hotelPython -m backend.app --demo --graph-rag
 ```
+
+## 青岛演示与多轮对话
+
+演示酒店为青岛海岚酒店。默认查询范围为青岛市，五四广场是模拟起点。实际部署请把 `HOTEL_ORIGIN` 改成有门牌号的酒店地址。演示库 `data/qingdao-demo.sqlite3` 和图谱 `demo-qingdao` 独立保存，既有入住记录不会自动迁入。
+
+用有效客房码打开机器人助手，按下表操作。地点由高德实时返回。
+
+| 操作 | 应看到的结果 |
+| --- | --- |
+| 输入「推荐附近景点，看看打车要多久，再送两条毛巾和一瓶水」 | 地点与草稿可并行执行。地点唯一时直接查车程，多个候选时显示列表。此时工作台没有新增工单。 |
+| 有多个候选时输入「就第二个，水改成三瓶」 | 使用原列表的第二个坐标查驾车路线，保留两条毛巾，水改为三瓶。地图超时仍展示新版草稿。 |
+| 点击「确认提交」 | 工作台收到一张包含两条明细的工单。重复确认同一版本返回原回执。 |
+| 开启一次新请求，输入「请送水」再回复「两瓶」 | 第一次追问数量，第二次才展示可确认的清单。 |
+
+支持语音识别的安全浏览器可点击「语音输入」，校对转写后再发送。识别服务由浏览器提供，录音可能由其云服务处理。支持语音合成时可点击「朗读」或「停止朗读」。浏览器缺少语音能力时仍可打字。手机真机联调需要 HTTPS、麦克风授权和支持语音的浏览器。
+
+## 配置与复测
+
+- 主入口为 FastAPI 和 Uvicorn，`python -m backend.app --demo` 使用本地资料。`--graph-rag` 启用 Neo4j，先按[助手说明](assistant/README.md)导入演示图并建索引。
+- 本机可设置 `HOTEL_EMBEDDING_PROVIDER=ollama`，通过 `127.0.0.1:11434` 使用 BGE-M3。`bailian` 使用百炼向量配置。切换提供方后执行 `python -m assistant.graph_search --index-demo`。
+- `HOTEL_REDIS_URL` 留空时使用进程内缓存。`HOTEL_MILVUS_URI` 留空时使用 Neo4j 向量索引。模型路由、可选 Milvus 和评测方法见[助手说明](AGENT_RAG.md#任务路由与验证)。
+- 可用 `docker compose up --build` 在本机运行 FastAPI 与 Redis。需先设置 `HOTEL_ADMIN_KEY`，只映射本机 8000 端口。容器默认使用独立数据卷和普通模式，通过工作台新建入住及资料。Neo4j、Ollama、Milvus 和训练环境需另行提供。构建上下文不包含密钥、简历或本地数据库。
 
 ## 本地配置
 
@@ -63,5 +85,5 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 - 住客端和工作台使用 HTML、CSS 和 JavaScript。Python 提供同源 HTTP API，SQLite 保存入住、工单、反馈和助手资料。二维码由服务器生成 SVG。
 - `backend/` 保存基础业务，`assistant/` 保存机器人逻辑，`frontend/` 保存界面。
 - 在完成上述环境设置的 PowerShell 中执行 `& $hotelPython -m unittest discover -s tests -v` 运行回归测试。安装依赖后测试包含 SVG 二维码。旅行 API 使用本机模拟源。
-- 执行 `node --test tests/test_frontend.cjs` 验证候选重发、地点起点和地图 SDK 重试。
+- 执行 `node --test tests/test_frontend.cjs` 验证候选重发、地点起点、地图 SDK 重试、复合卡片与语音转写。
 - 每轮改动的内容和验证结果写入 [变更记录](CHANGELOG.md)，对应差异保留在 Git 提交中。

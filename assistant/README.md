@@ -7,6 +7,12 @@
 ```text
 assistant/
 ├── workflow.py    # LangGraph 入口、会话上下文与工具路由
+├── planner.py     # 规则与可选模型，验证任务及前后依赖
+├── travel_agent.py # ToolNode 和会话候选续选
+├── room.py        # 客房物品、补参、版本和工单确认
+├── evaluate.py    # 合成回归与可选高德实测
+├── training.py    # 导出 LLaMA-Factory 路由训练样例
+├── milvus_index.py # 可选的稠密向量索引
 ├── agent.py       # 文字意图、服务数量和旅行参数提取
 ├── service.py     # 助手入口、权限校验、草稿确认与后台审核
 ├── knowledge.py   # SQLite 资料检索、文字模型和引用校验
@@ -21,7 +27,7 @@ assistant/
 └── README.md      # 助手开发说明
 ```
 
-`backend/app.py` 接收 HTTP 请求，调用 `Assistant.chat(data, token)`。`workflow.py` 校验请求与当前会话，之后按请求类型和 `agent.py` 的文字意图选择工具。受控节点调用 `service.py` 的酒店问答、旅行查询、图片识别、业务导航和草稿接口。
+`backend/app.py` 启动 FastAPI 服务。HTTP 入口复用入住校验和原工单接口，LangGraph 按依赖调度并合并结果。详见[任务路由与验证](../AGENT_RAG.md#任务路由与验证)。
 
 ## 对接约定
 
@@ -52,7 +58,7 @@ assistant/
 & $hotelPython -m assistant.graph_store --verify-demo
 ```
 
-演示酒店的数据标识为 `demo-xian`。重复导入同一版资料后应仍有 13 个节点和 14 条关系，早餐演示答案为一层、07:00 至 10:00。
+演示酒店的数据标识为 `demo-qingdao`。重复导入同一版资料后应仍有 13 个节点和 14 条关系，早餐演示答案为一层、07:00 至 10:00。
 
 ## 验证混合检索
 
@@ -65,7 +71,7 @@ assistant/
 & $hotelPython -m assistant.graph_search --search '客房网络' --resident --lexical-only
 ```
 
-第一个命令会向百炼发送尚未向量化的演示资料。后续同模型同维度重复运行会复用已有向量。未加 `--resident` 的检索只访问公开索引。
+第一个命令使用 HOTEL_EMBEDDING_PROVIDER 指定的服务处理尚未向量化的资料。ollama 使用本机 BGE-M3，bailian 会发送给配置的百炼服务。后续同模型同维度重复运行会复用已有向量。未加 `--resident` 的检索只访问公开索引。
 
 ## 验证图增强问答
 

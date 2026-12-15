@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-CATALOG = {"towels": "补送毛巾", "water": "补送饮用水", "cleaning": "客房清洁"}
+CATALOG = {"towels": "补送毛巾", "water": "补送饮用水", "cleaning": "客房清洁", "slippers": "补送拖鞋"}
 STAGES = ("待分配", "已分配", "处理中", "已完成")
 TEAMS = ("客房部", "前台", "工程部")
 
@@ -65,6 +65,11 @@ class Store:
                     service TEXT NOT NULL, quantity INTEGER NOT NULL, note TEXT NOT NULL,
                     source TEXT NOT NULL, request_key TEXT NOT NULL, stage INTEGER NOT NULL,
                     team TEXT, UNIQUE(stay_id, request_key)
+                );
+                CREATE TABLE IF NOT EXISTS request_items (
+                    request_id INTEGER NOT NULL REFERENCES requests(id),
+                    service TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 10),
+                    PRIMARY KEY(request_id,service)
                 );
                 CREATE TABLE IF NOT EXISTS request_events (
                     id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES requests(id),
@@ -173,7 +178,7 @@ class Store:
             raise Problem(400, "无效的服务项目")
         return service, integer(data, "quantity", 1, 10), text(data, "note", 200, optional=True)
 
-    def add_request(self, db, stay, details, source, request_key):
+    def add_request(self, db, stay, details, source, request_key, items=None):
         existing = db.execute(
             "SELECT * FROM requests WHERE stay_id = ? AND request_key = ?", (stay["id"], request_key)
         ).fetchone()
@@ -185,6 +190,9 @@ class Store:
             INSERT INTO requests (stay_id, service, quantity, note, source, request_key, stage)
             VALUES (?, ?, ?, ?, ?, ?, 0)
         """, (stay["id"], *details, source, request_key)).lastrowid
+        if items:
+            db.executemany("INSERT INTO request_items VALUES (?,?,?)",
+                           [(request_id, item["service"], item["quantity"]) for item in items])
         db.execute("INSERT INTO request_events (request_id, stage, timestamp) VALUES (?, 0, ?)", (request_id, now()))
         record = db.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
         return self.request_view(db, record, stay["room"])
@@ -196,7 +204,12 @@ class Store:
                 "SELECT stage, timestamp FROM request_events WHERE request_id = ? ORDER BY id", (row["id"],)
             )
         ]
+        items = [dict(item) for item in db.execute(
+            "SELECT service, quantity FROM request_items WHERE request_id=? ORDER BY rowid", (row["id"],)
+        )] or [{"service": row["service"], "quantity": row["quantity"]}]
         return {
+            "items": items,
+            "summary": "、".join(f"{CATALOG[i['service']]} × {i['quantity']}" for i in items),
             **{key: row[key] for key in ("id", "service", "quantity", "note", "source", "stage", "team")},
             "title": CATALOG[row["service"]], "room": room, "nodes": nodes,
         }

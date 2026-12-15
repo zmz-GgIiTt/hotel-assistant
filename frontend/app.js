@@ -223,7 +223,7 @@ function feedbackForm() {
 
 function requestCard(record, stages) {
   const card = el("article", "", "panel");
-  card.append(el("h3", record.title + " × " + record.quantity));
+  card.append(el("h3", record.summary || record.title + " × " + record.quantity));
   card.append(el("p", "#" + record.id + " · " + (record.source === "assistant" ? "助手转达" : "页面提交") +
     (record.team ? " · " + record.team : ""), "muted"));
   if (record.note) card.append(el("p", record.note, "wrap"));
@@ -516,6 +516,58 @@ function assistantAdmin(data, status) {
   return [knowledge, queue, policy];
 }
 
+function voiceInput(question, status) {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition || !window.isSecureContext) return null;
+  const mic = button("语音输入", () => {
+    if (state.assistant.recognition) {
+      state.assistant.recognition.stop();
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = "zh-CN";
+    recognition.interimResults = false;
+    recognition.onresult = event => {
+      if (state.assistant.recognition !== recognition) return;
+      const words = event.results[0][0].transcript.trim();
+      const next = question.value + words;
+      if (next.length > question.maxLength) {
+        notify(status, "转写后超过 500 字，请分次说。", true);
+        return;
+      }
+      question.value = next;
+      notify(status, "请核对地名和数量，再点发送。");
+    };
+    recognition.onerror = () => {
+      if (state.assistant.recognition === recognition) notify(status, "语音识别不可用，请检查权限或改用键盘。", true);
+    };
+    recognition.onend = () => {
+      if (state.assistant.recognition === recognition) state.assistant.recognition = null;
+      mic.textContent = "语音输入";
+    };
+    try {
+      recognition.start();
+      state.assistant.recognition = recognition;
+      mic.textContent = "停止录音";
+    } catch {
+      notify(status, "麦克风启动失败，可以直接输入文字。", true);
+    }
+  }, "button secondary");
+  return mic;
+}
+
+function speakReply(response) {
+  const parts = response.tasks?.map(task => task.result) || [response];
+  const text = parts.map(part => {
+    const items = part.draft?.items?.map(item => state.catalog.services[item.service] + "，数量 " + item.quantity);
+    return [part.message, ...(items || [])].filter(Boolean).join("。");
+  }).join("。");
+  const voice = new window.SpeechSynthesisUtterance(text);
+  voice.lang = "zh-CN";
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(voice);
+}
+
 function assistantView() {
   if (state.view === "assistant") releaseAssistant();
   const section = view("assistant", "机器人助手");
@@ -539,6 +591,11 @@ function assistantView() {
   const send = Object.assign(el("button", "发送", "button"), { type: "submit" });
   const left = el("div", "", "row");
   left.append(pick, hint);
+  const mic = voiceInput(question, status);
+  if (mic) {
+    left.append(mic);
+    compose.append(el("small", "语音输入由浏览器识别，可能使用其云服务。转写后请核对再发送。", "muted"));
+  }
   const actionRow = el("div", "", "composer-actions");
   actionRow.append(left, send);
   compose.append(field("你的问题", question), tray, picker, actionRow, status);
@@ -558,7 +615,24 @@ function assistantView() {
     if (travel) payload.travel = travel;
     try {
       const response = await api("/api/assistant/chat", payload);
-      pending.replaceWith(chatBot(responseCard(response, travel)));
+      const results = response.tasks?.map(task => task.result) || [response];
+      for (const result of results) {
+        if (result.draft || result.missing || result.draft_closed) {
+          for (const old of thread.querySelectorAll("form[data-draft]")) {
+            if (result.draft && old.dataset.draft !== result.draft.id) continue;
+            if (result.draft && Number(old.dataset.version) >= result.draft.version) continue;
+            old.replaceWith(el("p", "此草稿已更新或取消。", "muted"));
+          }
+        }
+      }
+      const card = responseCard(response, travel);
+      if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+        const actions = el("div", "", "row");
+        actions.append(button("朗读", () => speakReply(response), "button secondary"),
+          button("停止朗读", () => window.speechSynthesis.cancel(), "button secondary"));
+        card.append(actions);
+      }
+      pending.replaceWith(chatBot(card));
       scrollThread(thread);
       return true;
     } catch (error) {
@@ -609,7 +683,7 @@ function assistantView() {
 
   const examples = guest
     ? [["早餐时间", "早餐几点？"],
-      ["附近美食", "钟楼附近有什么美食？", { kind: "places", category: "food", near: "钟楼" }],
+      ["附近美食", "五四广场附近有什么美食？", { kind: "places", category: "food", near: "五四广场" }],
       ["本地天气", "今天天气怎么样？"]]
     : [["早餐时间", "早餐几点？"], ["本地天气", "今天天气怎么样？"]];
   for (const [label, example, travel] of examples) {
@@ -617,6 +691,9 @@ function assistantView() {
     tools.append(shortcut);
   }
 
+  if (guest && state.site?.demo_origin) {
+    section.append(el("p", state.site.city + " · 演示起点为" + state.site.demo_origin + "，可在旅行查询中更改。", "muted"));
+  }
   section.append(tools, compose);
   if (guest) section.append(travelControls(deliver));
   section.append(thread);
@@ -666,13 +743,13 @@ function travelControls(deliver) {
   const status = note();
   const kind = select([["places", "地点与美食"], ["route", "路线"], ["weather", "天气"], ["traffic", "路况"]]);
   const category = select([["food", "美食"], ["scenic", "景点"], ["any", "不限"]]);
-  const keyword = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 泡馍、博物馆" });
+  const keyword = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 海鲜、博物馆" });
   const near = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "留空按酒店所在城市搜索" });
   const mode = select([["walking", "步行"], ["driving", "驾车"]]);
   const origin = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "留空使用酒店默认起点" });
   const destination = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "地标或地址" });
-  const road = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 南大街" });
-  const trafficNear = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 钟楼" });
+  const road = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 香港中路" });
+  const trafficNear = Object.assign(input("text", ""), { required: false, maxLength: 80, placeholder: "例如 五四广场" });
   const forecast = Object.assign(el("input"), { type: "checkbox" });
   const weatherLabel = el("label", "", "checkbox-label");
   weatherLabel.append(forecast, el("span", "查询未来几天预报"));
@@ -782,6 +859,11 @@ function travelControls(deliver) {
 
 function responseCard(response, submittedTravel) {
   const card = el("article", "", "panel response");
+  if (response.kind === "multi") {
+    for (const task of response.tasks) {
+      card.append(responseCard(task.result));
+    }
+  }
   if (response.message) card.append(el("p", response.message, response.kind === "answer" ? "answer wrap" : "wrap"));
   if (response.sources?.length) card.append(sourceList(response.sources));
   if (response.travel) card.append(travelMeta(response.travel));
@@ -873,7 +955,7 @@ function placeList(response, travel) {
       }
     } else {
       const route = button("路线", () => assistantRun(route, () => {
-        const travel = { kind: "route", mode: "walking", destination: { place_id: place.id } };
+        const travel = { kind: "route", mode: "walking", ...response.route_options, destination: { place_id: place.id } };
         if (state.assistant.origin) travel.origin = state.assistant.origin;
         return assistantSend({ message: "到" + place.name + "的路线", travel });
       }));
@@ -951,44 +1033,58 @@ function mapPanel(map) {
 function draftCard(draft) {
   const form = el("form", "", "section");
   const current = { id: draft.id, version: draft.version };
-  const service = select(Object.entries(state.catalog.services));
-  service.value = draft.service;
-  const quantity = Object.assign(input("number", String(draft.quantity)), { min: 1, max: 10 });
+  form.dataset.draft = draft.id;
+  form.dataset.version = String(draft.version);
+  form.append(el("p", "配送客房 " + draft.room + " · 第 " + draft.version + " 版 · 有效至 " + date(draft.expires_at), "muted"));
+  const inputs = (draft.items || [draft]).map(item => {
+    const service = select(Object.entries(state.catalog.services));
+    service.value = item.service;
+    const quantity = Object.assign(input("number", String(item.quantity)), { min: 1, max: 10 });
+    form.append(field("服务项目", service), field("数量", quantity));
+    return { service, quantity, item };
+  });
   const details = Object.assign(el("textarea"), { maxLength: 200, rows: 2, value: draft.note });
   const status = note();
   const actions = el("div", "", "row");
   const confirm = button("确认提交", () => run(confirm, status, async () => {
     confirm.disabled = true;
     const receipt = await api("/api/assistant/drafts/confirm", current);
+    delete form.dataset.draft;
     form.replaceChildren(el("p", "已转达酒店 · 工单 #" + receipt.id, "notice"),
       button("查看服务进度", () => requestList(), "button secondary"));
   }));
   const revise = button("更新草稿", () => run(revise, status, async () => {
     if (!form.reportValidity()) return;
     const response = await api("/api/assistant/drafts/revise", {
-      ...current, service: service.value, quantity: Number(quantity.value), note: details.value,
+      ...current, note: details.value,
+      items: inputs.map(row => ({service: row.service.value, quantity: Number(row.quantity.value)})),
     });
     form.replaceWith(draftCard(response.draft));
   }), "button secondary");
   const cancel = button("取消", () => run(cancel, status, async () => {
     await api("/api/assistant/drafts/cancel", current);
+    delete form.dataset.draft;
     form.replaceChildren(el("p", "已取消，酒店未收到工单。", "notice"));
   }), "button secondary");
   const update = () => {
-    const changed = service.value !== draft.service || Number(quantity.value) !== draft.quantity || details.value !== draft.note;
+    const changed = details.value !== draft.note || inputs.some(row =>
+      row.service.value !== row.item.service || Number(row.quantity.value) !== row.item.quantity);
     confirm.disabled = changed;
     revise.disabled = !changed;
   };
   form.addEventListener("input", update);
   form.addEventListener("submit", event => event.preventDefault());
   actions.append(confirm, revise, cancel);
-  form.append(el("p", "配送客房 " + draft.room + " · 草稿有效至 " + date(draft.expires_at), "muted"),
-    field("服务项目", service), field("数量", quantity), field("补充说明（选填）", details), actions, status);
+  form.append(field("补充说明（选填）", details), actions, status);
   update();
   return form;
 }
 
 function releaseAssistant() {
+  const recognition = state.assistant.recognition;
+  state.assistant.recognition = null;
+  recognition?.abort();
+  window.speechSynthesis?.cancel();
   for (const map of state.maps) {
     try { map.destroy(); } catch { /* The map may already be detached. */ }
   }
@@ -1160,7 +1256,7 @@ async function mountMap(box, map) {
     if (!box.isConnected) return;
     box.textContent = "";
     const markers = map.markers || [];
-    const center = markers[0]?.coordinates || map.route?.polyline?.[0] || [108.9398, 34.3416];
+    const center = markers[0]?.coordinates || map.route?.polyline?.[0] || [120.38455, 36.0612];
     view = new AMap.Map(box, { zoom: 15, center, viewMode: "2D" });
     for (const marker of markers) {
       new AMap.Marker({ position: marker.coordinates, title: marker.label || "" }).setMap(view);

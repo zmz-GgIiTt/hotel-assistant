@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!backend/
+!backend/*.py
+!assistant/
+!assistant/*.py
+!assistant/cypher/
+!assistant/cypher/*
+!frontend/
+!frontend/*.js
+!frontend/*.html
+!frontend/*.css
+**/__pycache__/

@@ -1,13 +1,16 @@
 """Read live travel data through a configurable, normalized HTTP provider."""
 
+import hashlib
 import json
 import os
 import threading
 from collections import OrderedDict
 from datetime import datetime
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from redis import Redis, RedisError
 
 from assistant.amap import AMapClient, AMapError
 
@@ -19,6 +22,9 @@ class TravelProvider:
         self.city = os.environ.get("HOTEL_CITY", "").strip()
         self.origin = os.environ.get("HOTEL_ORIGIN", "").strip()
         self.amap = AMapClient(os.environ.get("HOTEL_AMAP_WEB_KEY", ""))
+        redis_url = os.environ.get("HOTEL_REDIS_URL", "")
+        self.redis = Redis.from_url(redis_url, socket_timeout=0.3, socket_connect_timeout=0.3,
+                                    retry_on_timeout=False) if redis_url else None
         self.cache = OrderedDict()
         self.inflight = set()
         self.lock = threading.Lock()
@@ -59,6 +65,32 @@ class TravelProvider:
             raise ValueError("Travel timestamp must include a timezone")
         return result
 
+    def shared_fetch(self, key, parameters, ttl):
+        # Never put a guest location, a route or a hotel order into the shared cache.
+        if not self.redis or not self.amap.key or parameters["kind"] not in ("weather", "places", "traffic"):
+            return self.fetch(parameters)
+        if isinstance(parameters["origin"], dict) or isinstance(parameters["destination"], dict):
+            return self.fetch(parameters)
+        hashed = hashlib.sha256(f"{ttl}:{key}".encode()).hexdigest()
+        cache_key = "hotel:amap:v1:" + hashed
+        try:
+            raw = self.redis.get(cache_key)
+            if raw:
+                value = json.loads(raw)
+                if isinstance(value, dict) and isinstance(value.get("summary"), str):
+                    age = time() - float(value.get("_stored_at", 0))
+                    if 0 <= age < ttl:
+                        return value
+        except (RedisError, ValueError, TypeError, OSError):
+            return self.fetch(parameters)
+        result = self.fetch(parameters)
+        if "summary" in result:
+            try:
+                self.redis.setex(cache_key, ttl, json.dumps({**result, "_stored_at": time()}, ensure_ascii=False))
+            except (RedisError, OSError):
+                pass
+        return result
+
     def query(self, kind, destination, origin, ttl, *, category="any", mode="walking", forecast=False):
         configured = self.amap.key or (self.url if kind != "places" else "")
         if not configured or not self.city:
@@ -72,6 +104,7 @@ class TravelProvider:
             parameters["mode"] = mode
         elif kind == "weather":
             parameters["forecast"] = forecast
+        ttl = min(ttl, {"weather": 900, "traffic": 120, "route": 300, "places": 1800}[kind])
         key = json.dumps(parameters, sort_keys=True, ensure_ascii=False)
         started = monotonic()
         with self.lock:
@@ -79,6 +112,9 @@ class TravelProvider:
             if cached:
                 self.cache.move_to_end(key)
                 last_attempt, last_success, data = cached
+                if data and started - last_success > ttl + 300:
+                    data = None
+                    cached = (last_attempt, 0, None)
                 if data and started - last_success < ttl:
                     return {**data, "stale": False}
                 if started - last_attempt < min(ttl, 30):
@@ -87,8 +123,11 @@ class TravelProvider:
                 return self.fallback(cached[2] if cached else None)
             self.inflight.add(key)
         result = None
+        age = 0
         try:
-            result = self.fetch(parameters)
+            result = self.shared_fetch(key, parameters, ttl)
+            if "_stored_at" in result:
+                age = max(0, time() - float(result.pop("_stored_at")))
         except AMapError as error:
             if error.code == "10009" and (not cached or not cached[2]):
                 return {"message": "酒店的高德 Web 服务凭据平台不匹配，请联系前台。"}
@@ -99,7 +138,7 @@ class TravelProvider:
             with self.lock:
                 self.inflight.discard(key)
                 previous_success, previous_data = cached[1:] if cached else (0, None)
-                self.cache[key] = (monotonic(), monotonic() if result else previous_success, result or previous_data)
+                self.cache[key] = (monotonic(), monotonic() - age if result else previous_success, result or previous_data)
                 self.cache.move_to_end(key)
                 if len(self.cache) > 256:
                     self.cache.popitem(last=False)

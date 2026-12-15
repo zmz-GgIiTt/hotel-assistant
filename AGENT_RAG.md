@@ -6,13 +6,52 @@
 
 本文记录现有接口。新增能力的实施步骤、接口和配置见 [实施手册](assistant/TECHNICAL_DESIGN.md)。
 
+## 任务路由与验证
+
+### 从请求到结果
+
+1. FastAPI 入口 `backend/asgi.py` 处理同源请求。`ChatRequest` 限定文本长度与附件组合。当前入住、媒体归属、候选列表和草稿均由服务端读取。
+2. `assistant/planner.py` 为文字构建最多 8 项任务。明确问法走规则，存在未知片段时按配置尝试 Qwen 和 DeepSeek。每项保留 `kind`、`text`、`params`，路线可用 `after` 引用先前的地点任务。图片和结构化旅行请求走单独的受控入口。
+3. `assistant/workflow.py` 使用 LangGraph 条件边与 `Send` 并发派发就绪任务，依赖满足后执行下一轮。按任务下标合并结果。游客权限由每个分支检查，返回前复核入住状态。
+4. `assistant/travel_agent.py` 在 ToolNode 中注册只读旅行查询。地点唯一时沿用其 GCJ-02 坐标。需要选择时保存最近一组候选顺序、待填字段和出行参数，按会话保存 10 分钟。新的候选列表替换上一组，历史卡片仍携带自己的查询参数。
+5. `assistant/room.py` 在同一扫码会话维护一份 10 分钟草稿。「加一瓶」累加，「改成一瓶」覆盖，「毛巾换成拖鞋」沿用原数量。缺数量时保留未完成清单并追问，可回复「取消草稿」。每项限 1 至 10，服务目录含毛巾、水、拖鞋和清洁。清洁默认一次。
+6. 只有显式确认接口可以建单。SQLite 写事务中校验会话、入住、版本和状态。工单键包含草稿 ID 与版本，唯一约束、明细和回执一起提交。并发确认只创建一张工单。已提交草稿的同版本请求取得原工单。
+
+### 响应和修改清单
+
+单项沿用原响应。复合请求返回 `kind=multi`，`tasks[]` 按原任务顺序排列。`id` 从 0 开始，`depends_on` 为上游编号或 `null`。每项的 `result` 保持原卡片结构。`status` 包括 `done`、`waiting`、`confirmation`、`failed`、`unanswered`、`restricted`。个别工具失败时其他卡片仍可操作。
+
+多项草稿及工单展示完整的 `items`。原有 `service` 和 `quantity` 只表示首项。修改多项草稿需向 `POST /api/assistant/drafts/revise` 传完整清单，例如下列请求。确认时使用接口返回的新版本。
+
+```json
+{
+  "id": "使用当前草稿的实际标识",
+  "version": 1,
+  "items": [
+    {"service": "towels", "quantity": 2},
+    {"service": "water", "quantity": 3}
+  ],
+  "note": "请敲门"
+}
+```
+
+### 可选模型与索引
+
+- `HOTEL_QWEN_URL/MODEL/KEY` 和 `HOTEL_DEEPSEEK_URL/MODEL/KEY` 分别对应两套配置，具体键名见 `.env.example`。URL 为完整 Chat Completions 地址。启用时会发送住客文字与是否有草稿，模型只返回任务计划。Pydantic 校验任务、顺序和参数，服务数量须与原句一致。模型无效时尝试下一级，最终保留规则结果。不要向未经批准的端点发送住客信息。
+- `python -m assistant.training` 把 58 条合成样例与数据注册文件导出到 `data/router-sft`，与回归语句按原文去重。满足训练依赖和显存要求后，可在独立的 LLaMA-Factory 环境执行 `llamafactory-cli train assistant/qwen3_lora.yaml`。参见[数据集格式](https://github.com/hiyouga/LLaMA-Factory/blob/main/data/README_zh.md)和[LoRA 配置](https://github.com/hiyouga/LLaMA-Factory/blob/main/examples/train_lora/qwen3_lora_sft.yaml)。这些样例用于校验输入输出，真实训练需补充脱敏标注和独立验证集。
+- 可选 Milvus 需安装 `requirements-milvus.txt`，设置 `HOTEL_MILVUS_URI` 和可选的 `HOTEL_MILVUS_TOKEN`，重跑图谱建索引命令。每个酒店和模型版本独立建集合，保存片段 ID、权限和稠密向量。查询结果通过 Neo4j 复核资料版本、发布范围和可见性，再与中文全文结果用 RRF 融合。检索失败回到 Neo4j 向量通道，配置 Milvus 后写入失败会阻止新版发布。当前没有 BGE 稀疏向量或独立重排模型。
+
+### 评测口径
+
+`python -m assistant.evaluate` 运行 240 条模板化合成回归，比较整句任务顺序与依赖、复合请求中按类型匹配的任务数，以及整张服务清单的项目与数量。`--models` 允许已配置的模型参与，明确规则命中仍然优先。`--live` 另跑 24 组青岛旅行查询，每组 5 种表述，消耗高德配额。脚本对多候选模拟选择第一项，应用本身等待用户选择。按场景、命中缓存前的回源查询、高德操作分别计数。同一高德操作的传输重试合并计数。模板回归只能说明已覆盖的问法通过，不能推算真实住客准确率。
+
 ## Agent 与业务对接
 
 | 接口 | 用途 |
 | --- | --- |
 | `POST /api/assistant/chat` | 发送 `message`、`attachment_ids`，或在文字消息中指定 `travel`。响应按类型附加资料、地点、照片、路线或业务草稿。 |
 | `POST /api/assistant/attachments` | 住客在 `multipart/form-data` 的 `file` 字段上传一张图片，取得附件 ID。 |
-| `POST /api/assistant/drafts/revise` | 提交草稿 `id`、`version` 和更新后的 `service`、`quantity`、`note`。返回新版本。 |
+| `POST /api/assistant/drafts/revise` | 提交草稿 `id`、`version` 和完整的 `items`、`note`。单项草稿兼容原有字段。返回新版本。 |
 | `POST /api/assistant/drafts/confirm` | 用户点确认后发送草稿 `id` 和 `version`。服务端校验住客会话和当前版本，调用共用工单逻辑，返回工单和进度节点。重复确认返回同一工单。 |
 | `POST /api/assistant/drafts/cancel` | 取消指定版本的草稿。 |
 | `POST /api/assistant/report` | 已入住用户发送回答的 `reply_id` 和可选 `comment`。后台取得原问题与回答，供人工审核。 |
@@ -52,15 +91,15 @@
 
 ### 高德地点与周边搜索
 
-住客在 `POST /api/assistant/chat` 发送自然语言「找西安钟楼附近的美食」，或发送以下结构化请求。
+住客在 `POST /api/assistant/chat` 发送自然语言「找五四广场附近的美食」，或发送以下结构化请求。
 
 ```json
 {
-  "message": "找西安钟楼附近的美食",
+  "message": "找五四广场附近的美食",
   "travel": {
     "kind": "places",
     "category": "food",
-    "near": "西安钟楼"
+    "near": "五四广场"
   }
 }
 ```
@@ -79,25 +118,25 @@
 
 ### 高德路线、天气和路况
 
-请求均通过 `POST /api/assistant/chat`，`message` 保留。住客也可发送自然语言「从西安钟楼步行到西安鼓楼的路线」。
+请求均通过 `POST /api/assistant/chat`，`message` 保留。住客也可发送自然语言「从五四广场步行到栈桥的路线」。
 
 ```json
 {
-  "message": "从西安钟楼步行到西安鼓楼的路线",
+  "message": "从五四广场步行到栈桥的路线",
   "travel": {
     "kind": "route",
     "mode": "walking",
-    "origin": "西安钟楼",
-    "destination": "西安鼓楼"
+    "origin": "五四广场",
+    "destination": "栈桥"
   }
 }
 ```
 
 | 工具 | 输入 | 返回 |
 | --- | --- | --- |
-| `route` | `mode` 为 `walking` 或 `driving`，默认步行。`origin`、`destination` 支持地名、门牌地址、`{"place_id":"…"}` 或 `{"coord_system":"WGS84","coordinates":[108.94,34.26]}`。客户端已转换的坐标标 `GCJ-02`。省略起点时使用准确的 `HOTEL_ORIGIN`。 | `map.markers` 与 `map.route`。后者包含 `mode`、`polyline`、`steps`、`distance_m`、`duration_s`、`computed_at`、`source`。候选地点不唯一时返回 `kind=clarify`、`places[]` 和需要补充的 `select_field`。 |
+| `route` | `mode` 为 `walking` 或 `driving`，默认步行。`origin`、`destination` 支持地名、门牌地址、`{"place_id":"…"}` 或 `{"coord_system":"WGS84","coordinates":[120.34,36.06]}`。客户端已转换的坐标标 `GCJ-02`。省略起点时使用准确的 `HOTEL_ORIGIN`。 | `map.markers` 与 `map.route`。后者包含 `mode`、`polyline`、`steps`、`distance_m`、`duration_s`、`computed_at`、`source`。候选地点不唯一时返回 `kind=clarify`、`places[]` 和需要补充的 `select_field`。 |
 | `weather` | `forecast` 是布尔值，默认 `false`。自然语言中「明天」「预报」等词触发预报。 | `travel.weather.mode` 为 `live` 或 `forecast`，分别含当前气温及现象或天气预报列表。`travel.observed_at` 取高德 `reporttime`。 |
-| `traffic` | 填 `road`，例如「南大街」，或用 `near` 指定周边地标、POI ID 或坐标。 | `travel.traffic` 含查询范围、路况状态和 `fetched_at`，时间为高德数据取得时间。 |
+| `traffic` | 填 `road`，例如「香港中路」，或用 `near` 指定周边地标、POI ID 或坐标。 | `travel.traffic` 含查询范围、路况状态和 `fetched_at`，时间为高德数据取得时间。 |
 | `crowd` | 兼容旧调用。 | 返回「景区实时客流暂未开放」，直接在本机处理。 |
 
 带候选地点的 `clarify` 响应还提供 `travel_request`，其中包含本次校验后的查询参数。再次发起查询时，以该对象为基础，把 `select_field` 对应的参数替换为 `{"place_id":"候选ID"}`，其余字段沿用原值。自然语言和结构化请求使用同一约定。
@@ -118,7 +157,7 @@ WGS84 经纬度发往高德坐标转换接口一次。路线与地点的标记�
 }
 ```
 
-默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。缓存考虑查询类别、城市、地点参数、路线方式和天气模式。缓存过期后由新查询触发刷新。同一查询的并发请求合并上游刷新。上游暂时失败且有上次成功结果时返回该结果，并设置 `travel.stale=true`。游客可查询酒店城市天气和公开酒店问答，其他旅行数据需有效入住。
+默认在住达到 20 间时按 5 分钟缓存，否则按 30 分钟缓存，可在工作台调整。地点、天气、路线和路况的最长有效期分别为 1800、900、300、120 秒。旧值最多再保留 300 秒。Redis 只复用可缓存的天气、地点及路况查询，不保存路线与坐标形式的入参。HTTPX 对连接超时、网络故障和 502 至 504 错误最多重试一次。缓存考虑查询类别、城市、地点参数、路线方式和天气模式。缓存过期后由新查询触发刷新。同一查询的并发请求合并上游刷新。上游暂时失败且有上次成功结果时返回该结果，并设置 `travel.stale=true`。游客可查询酒店城市天气和公开酒店问答，其他旅行数据需有效入住。
 
 ## H5 联调样例
 

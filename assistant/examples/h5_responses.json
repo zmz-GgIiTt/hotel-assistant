@@ -45,7 +45,7 @@
     "kind": "travel",
     "message": "根据图片线索找到一个演示地点。",
     "travel": {
-      "summary": "找到演示钟楼。",
+      "summary": "找到演示五四广场。",
       "source": "联调样例",
       "observed_at": "2026-11-27T14:30:00+08:00",
       "stale": false
@@ -53,11 +53,11 @@
     "places": [
       {
         "id": "demo-bell-tower",
-        "name": "钟楼（演示）",
+        "name": "五四广场（演示）",
         "address": "演示地址",
         "coordinates": [
-          108.947029,
-          34.259479
+          120.38455,
+          36.0612
         ],
         "source": "联调样例"
       }
@@ -65,7 +65,7 @@
     "media": [
       {
         "url": "https://example.invalid/fixture.jpg",
-        "alt": "钟楼（演示）",
+        "alt": "五四广场（演示）",
         "source": "联调样例",
         "place_id": "demo-bell-tower"
       }
@@ -75,10 +75,10 @@
       "markers": [
         {
           "id": "demo-bell-tower",
-          "label": "钟楼（演示）",
+          "label": "五四广场（演示）",
           "coordinates": [
-            108.947029,
-            34.259479
+            120.38455,
+            36.0612
           ]
         }
       ]
@@ -100,16 +100,16 @@
           "id": "start",
           "label": "起点",
           "coordinates": [
-            108.948,
-            34.259
+            120.348,
+            36.059
           ]
         },
         {
           "id": "end",
           "label": "终点",
           "coordinates": [
-            108.95,
-            34.26
+            120.35,
+            36.06
           ]
         }
       ],
@@ -117,12 +117,12 @@
         "mode": "walking",
         "polyline": [
           [
-            108.948,
-            34.259
+            120.348,
+            36.059
           ],
           [
-            108.95,
-            34.26
+            120.35,
+            36.06
           ]
         ],
         "steps": [
@@ -143,6 +143,10 @@
     "message": "请确认将以下服务请求转达酒店。",
     "draft": {
       "id": "mock-draft",
+      "items": [
+        {"service": "towels", "quantity": 2},
+        {"service": "water", "quantity": 1}
+      ],
       "service": "towels",
       "title": "补送毛巾",
       "quantity": 2,

@@ -46,6 +46,8 @@ class EmbeddingsClient:
 
     @classmethod
     def from_environment(cls):
+        if os.environ.get("HOTEL_EMBEDDING_PROVIDER") == "ollama":
+            return LocalEmbeddings()
         base = os.environ.get("HOTEL_BAILIAN_BASE_URL", "").strip()
         key = os.environ.get("HOTEL_BAILIAN_API_KEY", "").strip()
         model = os.environ.get("HOTEL_EMBEDDING_MODEL", "").strip()
@@ -96,12 +98,12 @@ class EmbeddingsClient:
     def _vectors(self, data, count):
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list) or len(items) != count:
-            raise EmbeddingError("百炼返回的向量条数与请求不一致。")
+            raise EmbeddingError("返回的向量条数与请求不一致。")
         vectors = {}
         for item in items:
             index = item.get("index") if isinstance(item, dict) else None
             if type(index) is not int or not 0 <= index < count or index in vectors:
-                raise EmbeddingError("百炼返回的向量顺序有误。")
+                raise EmbeddingError("返回的向量顺序有误。")
             vector = item.get("embedding")
             try:
                 valid = isinstance(vector, list) and len(vector) == self.dimensions and all(
@@ -110,6 +112,31 @@ class EmbeddingsClient:
             except OverflowError:
                 valid = False
             if not valid:
-                raise EmbeddingError("百炼返回的向量维度或数值格式有误。")
+                raise EmbeddingError("返回的向量维度或数值格式有误。")
             vectors[index] = vector
         return [vectors[index] for index in range(count)]
+
+
+class LocalEmbeddings(EmbeddingsClient):
+    """Local Ollama adapter. Bound to loopback and a separate index revision."""
+
+    def __init__(self):
+        self.url = "http://127.0.0.1:11434/api/embed"
+        self.model = "ollama/bge-m3"
+        self.dimensions = 1024
+
+    def embed(self, texts):
+        import httpx
+        if not 1 <= len(texts) <= MAX_BATCH or any(not isinstance(t, str) or not t.strip() for t in texts):
+            raise EmbeddingError("每批向量化需要 1 至 10 条非空文本。")
+        try:
+            response = httpx.post(self.url, timeout=20, trust_env=False,
+                                  json={"model": "bge-m3", "input": texts, "truncate": False})
+            response.raise_for_status()
+            vectors = response.json()["embeddings"]
+            if not isinstance(vectors, list):
+                raise ValueError()
+            data = {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)]}
+            return self._vectors(data, len(texts))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, EmbeddingError):
+            raise EmbeddingError("本机 Ollama BGE-M3 向量不可用。") from None

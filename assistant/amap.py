@@ -5,8 +5,10 @@ import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
-from urllib.parse import urlencode, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlsplit, urlunsplit
+from time import sleep
+
+import httpx
 
 
 BASE_URL = "https://restapi.amap.com"
@@ -31,14 +33,6 @@ class AMapError(ValueError):
     def __init__(self, code=""):
         self.code = code
         super().__init__(f"高德请求失败（{code}）" if code else "高德响应不可用")
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-opener = build_opener(_NoRedirect())
 
 
 def place_category(keyword):
@@ -112,16 +106,26 @@ class AMapClient:
         self.key = key.strip()
 
     def get(self, path, **parameters):
-        query = urlencode({**parameters, "key": self.key, "output": "json"})
-        request = Request(BASE_URL + path + "?" + query, headers={"Accept": "application/json"})
-        try:
-            with opener.open(request, timeout=4) as response:
-                payload = response.read(MAX_RESPONSE + 1)
-            if len(payload) > MAX_RESPONSE:
-                raise ValueError("AMap response too large")
-            data = json.loads(payload)
-        except (OSError, ValueError):
-            raise AMapError() from None
+        params = {**parameters, "key": self.key, "output": "json"}
+        for attempt in range(2):
+            try:
+                with httpx.stream("GET", BASE_URL + path, params=params, timeout=4,
+                                  follow_redirects=False, headers={"Accept": "application/json"}) as response:
+                    response.raise_for_status()
+                    payload = bytearray()
+                    for block in response.iter_bytes():
+                        payload.extend(block)
+                        if len(payload) > MAX_RESPONSE:
+                            raise AMapError()
+                data = json.loads(payload)
+                break
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
+                temporary = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in (502, 503, 504)
+                if attempt or not temporary:
+                    raise AMapError() from None
+                sleep(0.15)
+            except (httpx.HTTPError, ValueError):
+                raise AMapError() from None
         if not isinstance(data, dict):
             raise AMapError()
         if str(data.get("status")) != "1":

@@ -36,15 +36,15 @@ def run(base_url, image_path=None):
     check(public, "demo", True, "演示环境")
     check(public, "role", "visitor", "游客会话")
     check(call(chat, {"message": "早餐几点开始？"}), "kind", "answer", "公开酒店问答")
-    check(call(chat, {"message": "从西安钟楼到西安鼓楼怎么走"}), "kind", "restricted", "游客路线权限")
+    check(call(chat, {"message": "从五四广场到栈桥怎么走"}), "kind", "restricted", "游客路线权限")
     check(call(session, {"code": DEMO_CODE}), "role", "guest", "演示客房入住")
 
     route = {
         "message": "查询步行路线",
         "travel": {
             "kind": "route", "mode": "walking",
-            "origin": {"coord_system": "GCJ-02", "coordinates": [108.947029, 34.259479]},
-            "destination": {"coord_system": "GCJ-02", "coordinates": [108.942252, 34.256576]},
+            "origin": {"coord_system": "GCJ-02", "coordinates": [120.38455, 36.0612]},
+            "destination": {"coord_system": "GCJ-02", "coordinates": [120.39317, 36.0614]},
         },
     }
     result = call(chat, route)

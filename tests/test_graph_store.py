@@ -57,5 +57,5 @@ class GraphStoreConnectionTest(unittest.TestCase):
         with self.assertRaisesRegex(GraphStoreError, "目标酒店 ID"):
             GraphStore(driver, "neo4j").import_demo()
         arguments = driver.execute_query.call_args.kwargs
-        self.assertEqual(arguments["parameters_"]["hotel"]["id"], "demo-xian")
+        self.assertEqual(arguments["parameters_"]["hotel"]["id"], "demo-qingdao")
         self.assertEqual(arguments["routing_"], RoutingControl.WRITE)

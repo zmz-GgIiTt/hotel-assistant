@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from neo4j import RoutingControl
 from assistant.embeddings import MAX_BATCH, EmbeddingError, EmbeddingsClient
 from assistant.graph_store import DEMO_HOTEL_ID, GraphStore, GraphStoreError, publication_parameters
 from assistant.knowledge import matching_score
+from assistant.milvus_index import MilvusIndex
 from backend.config import load_local_config
 
 
@@ -74,10 +76,13 @@ class GraphSearch:
         self.hotel_id = hotel_id
         self.revision = None
         self.property = None
+        self.milvus = None
         if embeddings:
             signature = f"{embeddings.model}\0{embeddings.dimensions}".encode("utf-8")
             self.revision = hashlib.sha256(signature).hexdigest()[:16]
             self.property = f"embedding_{self.revision}"
+            if os.environ.get("HOTEL_MILVUS_URI"):
+                self.milvus = MilvusIndex(hotel_id, self.revision, embeddings.dimensions)
 
     def _index_name(self, visibility, *, vector):
         if vector:
@@ -143,6 +148,14 @@ class GraphSearch:
             if result[0]["updated"] != len(rows):
                 raise GraphStoreError("资料在索引期间发生变化，请重新运行索引。")
         indexes = self._build_indexes()
+        if self.milvus:
+            chunks = self.store.run(SCOPE + """
+                AND chunk[$property] IS NOT NULL
+                RETURN chunk.chunk_id AS chunk_id, chunk.visibility AS visibility,
+                       chunk[$property] AS vector
+                """, {"hotel_id": self.hotel_id, "property": self.property})
+            self.milvus.upsert([dict(row) for row in chunks])
+            indexes.append(self.milvus.collection)
         activated = self._write(
             SCOPE + """
             WITH count(DISTINCT chunk) AS total,
@@ -221,6 +234,9 @@ class GraphSearch:
             })
         if not records or records[0]["indexed"] != len(rows):
             raise GraphStoreError("索引模型在发布期间已切换，请重试。")
+        if self.milvus:
+            self.milvus.upsert([{"chunk_id": row["id"], "visibility": visibility,
+                                 "vector": row["vector"]} for row in rows])
         for vector in (False, True):
             self.store.run("CALL db.awaitIndex($name, 20)", {"name": self._index_name(visibility, vector=vector)})
 
@@ -232,11 +248,28 @@ class GraphSearch:
             REMOVE chunk:PublicChunk:ResidentChunk
             """, {"hotel_id": self.hotel_id, "document_id": document_id, "version": version})
 
+    def vector_candidates(self, role, embedding, scope):
+        if self.milvus:
+            try:
+                hits = self.milvus.search(embedding, role)
+            except GraphStoreError:
+                hits = []
+            if hits:
+                rows = self.store.run("""
+                    UNWIND $hits AS hit
+                    MATCH (chunk:Chunk {hotel_id: $hotel_id, chunk_id: hit.id})
+                    WITH chunk, hit.score AS score
+                    """ + RESULT, {"hits": hits, "hotel_id": self.hotel_id, "visibility": role,
+                                   **publication_parameters(scope)})
+                if rows:
+                    return rows
+        return self._search_index(role, embedding, vector=True, scope=scope)
+
     def _vector_rankings(self, question, roles, scope=None):
         self._require_embedding_revision()
         embedding = self.embeddings.embed([question])[0]
         return [
-            [row for row in self._search_index(role, embedding, vector=True, scope=scope)
+            [row for row in self.vector_candidates(role, embedding, scope)
              if row["score"] >= MIN_VECTOR_SCORE]
             for role in roles
         ]

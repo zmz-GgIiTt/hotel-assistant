@@ -44,8 +44,8 @@ STATIC = {
 }
 
 
-class HotelServer(ThreadingHTTPServer):
-    def __init__(self, address, db_path, admin_key, demo=False, *, graph_search=None):
+class HotelApp:
+    def __init__(self, db_path, admin_key, demo=False, *, graph_search=None):
         self.store = Store(db_path)
         self.assistant = Assistant(self.store, demo, graph_search=graph_search)
         self.admin_key = admin_key
@@ -53,38 +53,23 @@ class HotelServer(ThreadingHTTPServer):
         self.secure_cookie = os.environ.get("HOTEL_SECURE_COOKIE") == "1"
         if demo:
             self.store.seed_demo(DEMO_CODE)
-        super().__init__(address, Handler)
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, format, *args):
-        # Entry credentials and query strings are omitted from server logs.
-        pass
+class HotelServer(ThreadingHTTPServer, HotelApp):
+    """Embedded server used by existing integrations and the HTTP test suite."""
 
-    def send_payload(self, payload, content_type, status=200, cookie=None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", CSP)
-        if cookie is not None:
-            header = f"hotel_session={cookie}; Path=/; HttpOnly; SameSite=Strict"
-            if not cookie:
-                header += "; Max-Age=0"
-            if self.server.secure_cookie:
-                header += "; Secure"
-            self.send_header("Set-Cookie", header)
-        self.end_headers()
-        self.wfile.write(payload)
+    def __init__(self, address, db_path, admin_key, demo=False, *, graph_search=None):
+        HotelApp.__init__(self, db_path, admin_key, demo, graph_search=graph_search)
+        ThreadingHTTPServer.__init__(self, address, Handler)
 
+
+class Portal:
     def json(self, value, status=200, cookie=None):
         payload = json.dumps(value, ensure_ascii=False).encode("utf-8")
         self.send_payload(payload, "application/json; charset=utf-8", status, cookie)
 
     def body(self):
-        if self.headers.get_content_type() != "application/json":
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             raise Problem(415, "请发送 JSON 请求")
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -112,33 +97,6 @@ class Handler(BaseHTTPRequestHandler):
         if not hmac.compare_digest(provided, expected):
             raise Problem(401, "请输入工作台访问密钥")
 
-    def do_GET(self):
-        self.dispatch(False)
-
-    def do_POST(self):
-        self.dispatch(True)
-
-    def dispatch(self, write):
-        try:
-            path = urlsplit(self.path).path
-            if not write and path in STATIC:
-                file_name, content_type = STATIC[path]
-                self.send_payload((ROOT / "frontend" / file_name).read_bytes(), content_type)
-            elif path.startswith("/api/admin/"):
-                self.check_admin()
-                self.admin(path, write)
-            elif path.startswith("/api/"):
-                self.guest(path, write)
-            else:
-                raise Problem(404, "未找到页面")
-        except Problem as error:
-            self.json({"error": str(error)}, error.status)
-        except (BrokenPipeError, ConnectionResetError):
-            return
-        except Exception:
-            traceback.print_exc()
-            self.json({"error": "服务器暂时无法处理请求"}, 500)
-
     def guest(self, path, write):
         store = self.server.store
         token = self.session_token()
@@ -163,6 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({
                 "demo": self.server.demo,
                 "city": os.environ.get("HOTEL_CITY", ""),
+                "demo_origin": os.environ.get("HOTEL_ORIGIN", "") if self.server.demo else "",
                 "amap_js_key": os.environ.get("HOTEL_AMAP_JS_KEY", ""),
                 "amap_js_proxy_url": os.environ.get("HOTEL_AMAP_JS_PROXY_URL", ""),
                 "upload": {
@@ -199,12 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                 size = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 raise Problem(400, "上传正文大小有误") from None
-            timeout = self.connection.gettimeout()
-            try:
-                self.connection.settimeout(15)
-                image = read_image_form(self.headers.get("Content-Type", ""), size, self.rfile.read)
-            finally:
-                self.connection.settimeout(timeout)
+            image = self.read_upload(size)
             self.json(media.save(token, image), 201)
             return
         if path == "/api/assistant/chat" and write:
@@ -282,6 +236,69 @@ class Handler(BaseHTTPRequestHandler):
         raise Problem(404, "未找到接口")
 
 
+    def read_upload(self, size):
+        return read_image_form(self.headers.get("Content-Type", ""), size, self.rfile.read)
+
+
+class Handler(Portal, BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        # Entry credentials and query strings are omitted from server logs.
+        pass
+
+    def send_payload(self, payload, content_type, status=200, cookie=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+        if cookie is not None:
+            header = f"hotel_session={cookie}; Path=/; HttpOnly; SameSite=Strict"
+            if not cookie:
+                header += "; Max-Age=0"
+            if self.server.secure_cookie:
+                header += "; Secure"
+            self.send_header("Set-Cookie", header)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        self.dispatch(False)
+
+    def do_POST(self):
+        self.dispatch(True)
+
+    def dispatch(self, write):
+        try:
+            path = urlsplit(self.path).path
+            if not write and path in STATIC:
+                file_name, content_type = STATIC[path]
+                self.send_payload((ROOT / "frontend" / file_name).read_bytes(), content_type)
+            elif path.startswith("/api/admin/"):
+                self.check_admin()
+                self.admin(path, write)
+            elif path.startswith("/api/"):
+                self.guest(path, write)
+            else:
+                raise Problem(404, "未找到页面")
+        except Problem as error:
+            self.json({"error": str(error)}, error.status)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            traceback.print_exc()
+            self.json({"error": "服务器暂时无法处理请求"}, 500)
+
+    def read_upload(self, size):
+        timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(15)
+            return super().read_upload(size)
+        finally:
+            self.connection.settimeout(timeout)
+
+
 def main():
     load_local_config(ROOT / ".env")
     parser = argparse.ArgumentParser(description="酒店助手 H5")
@@ -300,7 +317,7 @@ def main():
         admin_key = "hotel-demo"
     if not admin_key:
         parser.error("请设置 HOTEL_ADMIN_KEY，或在本机用 --demo 运行")
-    db_path = args.db or ROOT / "data" / ("demo.sqlite3" if args.demo else "hotel.sqlite3")
+    db_path = args.db or ROOT / "data" / ("qingdao-demo.sqlite3" if args.demo else "hotel.sqlite3")
     with ExitStack() as stack:
         graph_search = None
         if args.graph_rag:
@@ -314,16 +331,13 @@ def main():
                 print(f"图谱问答使用全文检索。{error}", flush=True)
                 embeddings = None
             graph_search = GraphSearch(graph, embeddings, DEMO_HOTEL_ID)
-        server = stack.enter_context(HotelServer(
-            (args.host, args.port), db_path, admin_key, args.demo, graph_search=graph_search,
-        ))
+        import uvicorn
+        from backend.asgi import create_app
+
+        server = HotelApp(db_path, admin_key, args.demo, graph_search=graph_search)
         stack.enter_context(server.assistant.publisher.worker())
         stack.enter_context(server.assistant.media.worker())
-        print(f"酒店助手 http://{args.host}:{server.server_port}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+        uvicorn.run(create_app(server), host=args.host, port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

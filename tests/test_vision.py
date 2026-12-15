@@ -14,11 +14,11 @@ class VisionTest(unittest.TestCase):
         client = VisionClient()
         client.base_url = "https://sample.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
         client.key, client.model = "fixture-key", "qwen3.8-omni-flash"
-        hint = {"category": "landmark", "keyword": "西安钟楼"}
+        hint = {"category": "landmark", "keyword": "五四广场"}
         event = {"choices": [{"delta": {"content": json.dumps(hint)}, "finish_reason": "stop"}]}
         body = "data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n"
         open_request.return_value = BytesIO(body.encode())
-        self.assertEqual(client.inspect("", [b"fixture-jpeg"]).keyword, "西安钟楼")
+        self.assertEqual(client.inspect("", [b"fixture-jpeg"]).keyword, "五四广场")
         request = open_request.call_args.args[0]
         data = json.loads(request.data)
         self.assertEqual(data["modalities"], ["text"])
