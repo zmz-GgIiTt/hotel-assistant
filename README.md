@@ -46,6 +46,7 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path '.deps'
 
 - 主入口为 FastAPI 和 Uvicorn，`python -m backend.app --demo` 使用本地资料。`--graph-rag` 启用 Neo4j，先按[助手说明](assistant/README.md)导入演示图并建索引。
 - 意图路由默认用本机 Ollama 已安装的 `qwen2.5:latest`。用 `ollama list` 查看模型，服务未运行时可用 `ollama serve` 启动。执行 `python -m assistant.examples.ollama_smoke` 验证三条真实模型路由。此过程不会下载模型或执行微调。
+- 在上述本地环境执行 `& $hotelPython -m assistant.benchmark --split test --ollama --output data/router-test.json`，对比纯规则和加入本机模型后的路由效果。去掉 `--ollama` 可离线运行。见[评测方法和结果](assistant/benchmarks/README.md)。
 - 本机可设置 `HOTEL_EMBEDDING_PROVIDER=ollama`，通过 `127.0.0.1:11434` 使用 BGE-M3。`bailian` 使用百炼向量配置。切换提供方后执行 `python -m assistant.graph_search --index-demo`。
 - `HOTEL_REDIS_URL` 留空时使用进程内缓存。`HOTEL_MILVUS_URI` 留空时使用 Neo4j 向量索引。模型路由、可选 Milvus 和评测方法见[助手说明](AGENT_RAG.md#任务路由与验证)。
 - 可用 `docker compose up --build` 在本机运行 FastAPI 与 Redis。需先设置 `HOTEL_ADMIN_KEY`，只映射本机 8000 端口。容器默认使用独立数据卷和普通模式，通过工作台新建入住及资料。Neo4j、Ollama、Milvus 和训练环境需另行提供。构建上下文不包含密钥、简历或本地数据库。

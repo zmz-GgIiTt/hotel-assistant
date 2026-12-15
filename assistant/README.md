@@ -10,7 +10,9 @@ assistant/
 ├── planner.py     # 规则与可选模型，验证任务及前后依赖
 ├── travel_agent.py # ToolNode 和会话候选续选
 ├── room.py        # 客房物品、补参、版本和工单确认
-├── evaluate.py    # 合成回归与可选高德实测
+├── evaluate.py    # 模板回归与可选高德实测
+├── benchmark.py   # 按标注检查任务、依赖、旅行参数和客房清单
+├── benchmarks/    # 青岛合成问句、标注、评测结果和复现步骤
 ├── training.py    # 导出 LLaMA-Factory 路由训练样例
 ├── milvus_index.py # 可选的稠密向量索引
 ├── agent.py       # 文字意图、服务数量和旅行参数提取

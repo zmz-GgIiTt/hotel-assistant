@@ -23,7 +23,10 @@ ALIASES = {"矿泉水": "water", "饮用水": "water", "水": "water",
 NAMES = "|".join(ALIASES)
 NUMBER = r"-?\d+|[零一二三四五六七八九十两]+"
 UNIT = r"条|瓶|双|次|个|份"
-ITEM = re.compile(rf"(?:(?P<count>{NUMBER})\s*(?:{UNIT})\s*)?(?P<name>{NAMES})")
+ITEM = re.compile(rf"(?:(?P<count>{NUMBER})\s*(?:{UNIT})\s*(?:干净的?|一次性|新的?)?)?(?P<name>{NAMES})")
+EACH = re.compile(rf"各(?:要|来|送)?\s*({NUMBER})\s*(?:{UNIT})")
+NEW_AMOUNT = re.compile(rf"(?:换成|改为|改成|变成|改到)\s*({NUMBER})\s*(?:{UNIT})?")
+PRICE = re.compile("多少钱|收费|付费|免费|价格|花钱|要钱|怎么计费")
 AMOUNT = re.compile(rf"({NUMBER})\s*(?:{UNIT})?")
 CHANGE = re.compile(r"换成|改为|改成|变成|再加|加上|追加|增加|再来|多送|加|取消|不要|不用|去掉|少送|减少")
 CANCEL = re.compile(r"^(?:全部|都)?(?:算了|取消|不用了|不要了|取消草稿|取消申请|取消客房服务)[吧了]?$")
@@ -33,14 +36,14 @@ UNITS = {"water": "瓶", "towels": "条", "slippers": "双", "cleaning": "次"}
 
 def room_phrase(phrase, active=False):
     if active and (CANCEL.fullmatch(phrase) or re.fullmatch(
-            rf"(?:就|要|再|那就|来)?(?:{CHANGE.pattern})?(?:{NUMBER})\s*(?:{UNIT})?(?:吧|就行|就好)?", phrase)):
+            rf"(?:就|要|再|那就|来|给我|帮我)?(?:{CHANGE.pattern})?(?:{NUMBER})\s*(?:{UNIT})?(?:吧|就行|就好)?", phrase)):
         return True
-    if re.search(r"多少钱|收费|免费|价格|热水器|热水|冷水|水果|水族|水上|海水|水壶|水龙头", phrase):
+    if PRICE.search(phrase) or re.search(r"热水器|热水|冷水|水果|水族|水上(?!来)|海水|水壶|水龙头", phrase):
         return False
     matches = list(ITEM.finditer(phrase))
     if not matches:
         return False
-    return bool(WANTS.search(phrase) or CHANGE.search(phrase) or any(m["count"] for m in matches)
+    return bool(EACH.search(phrase) or WANTS.search(phrase) or CHANGE.search(phrase) or any(m["count"] for m in matches)
                 or (active and re.fullmatch(rf"(?:{NAMES})(?:呢|吧)?", phrase)))
 
 
@@ -82,6 +85,13 @@ def update_items(phrases, previous):
             count = AMOUNT.search(phrase)
             change(items, name, amount(count[1]) if count else None, phrase)
             continue
+        each = EACH.search(phrase)
+        if each and len(matches) > 1:
+            if any(m["count"] for m in matches) or CHANGE.search(phrase):
+                raise Problem(400, "请分别说明每种物品的数量。")
+            for match in matches:
+                change(items, ALIASES[match["name"]], amount(each[1]), phrase)
+            continue
         if len(matches) == 2 and re.search(r"换成|改成|改为", phrase[matches[0].end():matches[1].start()]):
             old, new = (ALIASES[m["name"]] for m in matches)
             if old not in items:
@@ -96,7 +106,8 @@ def update_items(phrases, previous):
             prefix = phrase[:match.start()] if index == 0 else ""
             if index+1 < len(matches) and suffix in ("和", "以及", "再加", "加", "还有", "并"):
                 suffix = ""
-            count = amount(match["count"])
+            revised = NEW_AMOUNT.search(suffix)
+            count = amount(revised[1] if revised else match["count"])
             if count is None and (m := re.search(rf"({NUMBER})\s*(?:{UNIT})", suffix)):
                 count = amount(m[1])
             if count is None and name == "cleaning":
@@ -114,7 +125,7 @@ def change(items, name, count, phrase):
     if count is not None and items.get(name):
         if re.search("少送|减少", phrase):
             count = items[name] - count
-        elif re.search("增加|再加|加|再送|追加|再来|多送", phrase):
+        elif not NEW_AMOUNT.search(phrase) and re.search("增加|再加|加|再送|追加|再来|多送|再拿", phrase):
             count += items[name]
     items[name] = count
 

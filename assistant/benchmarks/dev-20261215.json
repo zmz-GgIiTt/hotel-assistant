@@ -1,0 +1,95 @@
+{
+  "split": "dev",
+  "sha256": "fe1c038f75431df752d474240a86eadb8269fd22f9890ebc9f38177c9abc124f",
+  "rules": {
+    "scores": {
+      "total": 32,
+      "plan_exact": 27,
+      "unexpected_room": 0,
+      "multi_expected": 16,
+      "multi_found": 15,
+      "full": 27,
+      "room_total": 15,
+      "room_exact": 15,
+      "fields_total": 6,
+      "fields_exact": 6
+    },
+    "sources": {
+      "rules": 32
+    },
+    "failures": {
+      "D017": [
+        "plan"
+      ],
+      "D028": [
+        "plan"
+      ],
+      "D029": [
+        "plan"
+      ],
+      "D030": [
+        "plan"
+      ],
+      "D031": [
+        "plan"
+      ]
+    }
+  },
+  "model": {
+    "name": "qwen2.5:latest",
+    "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+  },
+  "hybrid": {
+    "scores": {
+      "total": 32,
+      "plan_exact": 32,
+      "unexpected_room": 0,
+      "multi_expected": 16,
+      "multi_found": 16,
+      "full": 32,
+      "room_total": 15,
+      "room_exact": 15,
+      "fields_total": 6,
+      "fields_exact": 6
+    },
+    "sources": {
+      "rules": 27,
+      "qwen": 5
+    },
+    "failures": {},
+    "attempts": {
+      "D017": {
+        "source": "qwen",
+        "ms": 4046
+      },
+      "D028": {
+        "source": "qwen",
+        "ms": 5409
+      },
+      "D029": {
+        "source": "qwen",
+        "ms": 8792
+      },
+      "D030": {
+        "source": "qwen",
+        "ms": 3493
+      },
+      "D031": {
+        "source": "qwen",
+        "ms": 4361
+      }
+    },
+    "latency_ms": {
+      "p50": 4361,
+      "p95": 8792
+    }
+  },
+  "improved": [
+    "D017",
+    "D028",
+    "D029",
+    "D030",
+    "D031"
+  ],
+  "regressed": []
+}

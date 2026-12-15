@@ -98,6 +98,18 @@ class TasksTest(unittest.TestCase):
         self.assertEqual(self.chat("取消草稿")["kind"], "message")
         self.assertEqual(self.tickets(), [])
 
+    def test_draft_quantity_changes_and_inquiries_do_not_submit(self):
+        draft = self.chat("水和拖鞋各两份")["draft"]
+        self.assertEqual(draft["items"], [{"service": "water", "quantity": 2},
+                                          {"service": "slippers", "quantity": 2}])
+        self.assertEqual(self.chat("再送一瓶水")["draft"]["quantity"], 3)
+        self.assertNotIn("draft", self.chat("再送水要另外付费吗"))
+        self.assertEqual(self.chat("催一下刚才的水")["target"], "requests")
+        latest = self.chat("把水从三瓶改成一瓶")["draft"]
+        self.assertEqual((latest["id"], latest["version"], latest["quantity"]), (draft["id"], 3, 1))
+        self.assertEqual(latest["items"][1]["quantity"], 2)
+        self.assertEqual(self.tickets(), [])
+
     def test_same_booking_different_session_and_expiry(self):
         self.query.return_value = {"summary": "地点", "places": PLACES}
         draft = self.chat("送两条毛巾")["draft"]

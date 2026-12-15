@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections import Counter
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -10,7 +11,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from assistant.agent import CHINESE_NUMBERS, route_intent
-from assistant.room import room_phrase, update_items, validated
+from assistant.room import NAMES, PRICE, room_phrase, update_items, validated
 from backend.store import Problem
 
 
@@ -44,15 +45,21 @@ CHOICE = re.compile(r"第([一二三四五六七八九十两\d]+)(?:个|家|处|
 DURATION = re.compile(r"(?:大概|大约|需要|要|得|得用|用时)?(?:多长时间|多久|几分钟|多少分钟|多远)")
 NEAR = re.compile(r"(?:附近|周边).{0,26}?(景点|景区|美食|小吃|餐厅|餐馆|饭店|海鲜|咖啡|公园)")
 SPLIT = re.compile(
-    r"[，,。；;！？?!、\n]+|(?:然后|顺便|另外|同时|并且|还有|以及|再帮我|接着)"
-    r"|(?:和|再|并)(?=(?:帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况))"
+    r"[，,。；;！？?!、\n]+|(?:然后|顺便|另外(?!付费|收费|花钱|要钱|计费)|同时|并且|还有|以及|再帮我|接着)"
+    r"|(?<=.)(?=再(?:帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况))"
+    r"|(?:和|并)(?=(?:帮我|请|查|送|拿|给|来|看|推荐|找|打开|问|打车|去|要|安排|天气|早餐|退房|路况))"
 )
-KNOWN_HOTEL = re.compile(r"早餐|退房|行李|寄存|无线|wifi|上网|入住|停车|健身房|泳池|餐厅|房费", re.I)
+KNOWN_HOTEL = re.compile(r"早餐|退房|行李|寄存|无线|wifi|上网|入住|停车|健身房|泳池|餐厅|房费|热水器|叫醒|洗衣", re.I)
+PROGRESS = re.compile(r"工单|服务进度|请求进度|催一下|催单|没送[来达过到]|还没到|刚.{0,12}单.{0,8}送到")
+WALK = re.compile(r"步行|走路|走过去|走到")
+REFERENCE = {"", "过去", "去", "那里", "那儿", "景点", "这个地方", "从酒店", "从酒店出发", "路上", "路程"}
 MODES = {"打车": "driving", "驾车": "driving", "开车": "driving", "坐车": "driving",
          "步行": "walking", "走路": "walking"}
 
 
 def mode_for(phrase):
+    if WALK.search(phrase):
+        return "walking"
     return next((mode for word, mode in MODES.items() if word in phrase), None)
 
 
@@ -67,6 +74,12 @@ def ordinal(phrase):
 def classify(phrase, active):
     if active and re.fullmatch(r"确认|好的?|就这样|提交|下单|确认提交", phrase):
         return Task(kind="clarify", text="请在最新草稿上点「确认提交」。还缺数量时请先补充。")
+    if re.search("反馈|投诉|提意见", phrase):
+        return Task(kind="feedback", text=phrase)
+    if PROGRESS.search(phrase):
+        return Task(kind="requests", text=phrase)
+    if (PRICE.search(phrase) and re.search(NAMES, phrase)) or ("停车" in phrase and DURATION.search(phrase)):
+        return Task(kind="hotel", text=phrase)
     if room_phrase(phrase, active):
         return Task(kind="room", text=phrase, params={"phrases": [phrase]})
     if ordinal(phrase) is not None and not re.search("第[一二三四五六七八九十]+(?:天|层|次|晚|楼)", phrase):
@@ -77,13 +90,14 @@ def classify(phrase, active):
         food = keyword in ("美食", "小吃", "餐厅", "餐馆", "饭店", "海鲜", "咖啡")
         if re.search(r"带孩子|亲子|小孩", phrase):
             keyword = "亲子" if not food else "亲子餐厅"
-        label = re.sub(r"^(?:请问|请|帮我|帮忙|找个|找一下|查一下|查找|查查|推荐|看看|找|搜索|几个|一个|个)*", "", phrase[:near.start()])
+        label = re.sub(r"^(?:请问|请|我想|想|能不能|帮我|帮忙|找个|找一下|查一下|查找|查查|推荐|看看|看|找|搜索|搜|几个|一个|一下|个|家|先)+", "", phrase[:near.start()])
         return Task(kind="places", text=phrase, params={
             "keyword": keyword, "near": label or "酒店", "category": "food" if food else "scenic",
         })
     if DURATION.search(phrase) and re.search("去|到|车|步行|走路|路程|路上", phrase):
         cut = DURATION.split(phrase, 1)[0]
-        cut = re.sub("打车|开车|驾车|坐车|步行|走路|一下|看看|帮我|查询|查|请问", "", cut)
+        cut = re.sub("打车|开车|驾车|坐车|步行|走路|一下|看看|帮我|查询|查|请问|走(?=到|过去)", "", cut)
+        cut = re.sub("^(?:再|想|我想|先)", "", cut)
         endpoints = re.search(r"从(.+?)(?:到|去|至)(.+)", cut)
         dest = re.search(r"(?:去|到|至)(.+)", cut)
         params = {"mode": mode_for(phrase) or "driving"}
@@ -91,7 +105,7 @@ def classify(phrase, active):
             params.update(origin=endpoints[1], destination=endpoints[2])
         elif dest:
             params["destination"] = dest[1]
-        elif cut and cut not in ("从酒店", "路上", "路程", "从酒店出发"):
+        elif cut not in REFERENCE:
             params["destination"] = cut
         return Task(kind="route", text=phrase, params=params)
     intent = route_intent(phrase)
@@ -111,9 +125,16 @@ def rules(message, active=False):
             parts.extend([phrase[:near.end()], phrase[near.end():]])
         elif phrase:
             parts.append(phrase)
+    # Keep a leading noun with its modifier ("拖鞋再给我加两双").
+    merged = []
+    for part in parts:
+        if merged and part.startswith("再") and re.fullmatch(rf"(?:{NAMES}|麻烦|请|帮我)", merged[-1]):
+            merged[-1] += part
+        else:
+            merged.append(part)
     tasks = []
     room = source = None
-    for phrase in parts or [message]:
+    for phrase in merged or [message]:
         task = classify(phrase, active or room is not None)
         if task.kind == "hotel" and tasks and tasks[-1].kind == "hotel":
             tasks[-1].text += "，" + phrase
@@ -124,7 +145,7 @@ def rules(message, active=False):
                 room.text += "，" + phrase
                 continue
             room = task
-        if task.kind == "route" and task.params.get("destination") in (None, "", "那里", "那儿", "景点", "这个地方"):
+        if task.kind == "route" and task.params.get("destination", "") in REFERENCE:
             task.after = source
         if task.kind == "places":
             source = len(tasks)
@@ -207,16 +228,35 @@ def model_plan(prefix, message, active):
         return None
 
 
-def plan_message(message, active=False):
+def route_with_source(message, active=False):
+    """Return the executed plan and its origin without storing the guest message."""
     initial = rules(message, active)
-    ambiguous = any(t.kind == "hotel" and not KNOWN_HOTEL.search(t.text) for t in initial.tasks)
-    if ambiguous:
-        for prefix in ("HOTEL_QWEN", "HOTEL_DEEPSEEK"):
-            other = model_plan(prefix, message, active)
-            if other and all(t.kind != "clarify" for t in other.tasks):
-                # A fallback cannot silently drop a known task or alter its original room instructions.
-                known = [t for t in initial.tasks if t.kind != "hotel"]
-                if all(any(t.kind == old.kind and (old.kind != "room" or t.params == old.params)
-                           for t in other.tasks) for old in known):
-                    return other
-    return initial
+    ambiguous = any(t.kind == "hotel" and not (KNOWN_HOTEL.search(t.text) or PRICE.search(t.text))
+                    for t in initial.tasks)
+    if not ambiguous:
+        return initial, "rules"
+    required = Counter(t.kind for t in initial.tasks if t.kind != "hotel" or KNOWN_HOTEL.search(t.text) or PRICE.search(t.text))
+    original = next((t for t in initial.tasks if t.kind == "room"), None)
+    attempted = False
+    for prefix, source in (("HOTEL_QWEN", "qwen"), ("HOTEL_DEEPSEEK", "deepseek")):
+        if not (os.getenv(prefix + "_URL") and os.getenv(prefix + "_MODEL")):
+            continue
+        attempted = True
+        other = model_plan(prefix, message, active)
+        if not other or any(t.kind == "clarify" for t in other.tasks):
+            continue
+        if required - Counter(t.kind for t in other.tasks):
+            continue
+        # Never let a fragment of a fee or progress inquiry become a new draft.
+        proposed = next((t for t in other.tasks if t.kind == "room"), None)
+        if proposed:
+            if not original:
+                continue
+            proposed.params = original.params
+            proposed.text = original.text
+        return other, source
+    return initial, "fallback" if attempted else "rules"
+
+
+def plan_message(message, active=False):
+    return route_with_source(message, active)[0]

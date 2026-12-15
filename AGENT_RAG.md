@@ -55,7 +55,15 @@ HOTEL_QWEN_KEY=
 - `python -m assistant.training` 把 58 条合成样例与数据注册文件导出到 `data/router-sft`，与回归语句按原文去重。满足训练依赖和显存要求后，可在独立的 LLaMA-Factory 环境执行 `llamafactory-cli train assistant/qwen3_lora.yaml`。参见[数据集格式](https://github.com/hiyouga/LLaMA-Factory/blob/main/data/README_zh.md)和[LoRA 配置](https://github.com/hiyouga/LLaMA-Factory/blob/main/examples/train_lora/qwen3_lora_sft.yaml)。这些样例用于校验输入输出，真实训练需补充脱敏标注和独立验证集。
 - 可选 Milvus 需安装 `requirements-milvus.txt`，设置 `HOTEL_MILVUS_URI` 和可选的 `HOTEL_MILVUS_TOKEN`，重跑图谱建索引命令。每个酒店和模型版本独立建集合，保存片段 ID、权限和稠密向量。查询结果通过 Neo4j 复核资料版本、发布范围和可见性，再与中文全文结果用 RRF 融合。检索失败回到 Neo4j 向量通道，配置 Milvus 后写入失败会阻止新版发布。当前没有 BGE 稀疏向量或独立重排模型。
 
+### 模型参与时的客房保护
+
+`route_with_source` 返回计划和来源，工作流仍通过 `plan_message` 取得计划。规则先识别明确的询价、催单和投诉。模型返回的任务须通过 Pydantic 校验，且要保留已识别的明确任务，包括相同类型出现的次数。服务请求必须有规则已识别的客房片段，清单按原文和当前草稿重算。即使模型漏掉了「再送」或修改了数量，也不能据此覆盖草稿。
+
+同一会话先发「水和拖鞋各两份」，再发「再送一瓶水」，应得到三瓶水和两双拖鞋。「再送水要另外付费吗」进入问答，「催一下刚才的水」进入服务进度，二者均保留现有草稿版本。「把水从三瓶改成一瓶」生成新版本。只有确认最新版本后才建单。
+
 ### 评测口径
+
+`python -m assistant.benchmark --split dev --ollama` 对照纯规则与本机 Qwen2.5，改用 `--split test` 运行另外 240 条留出的合成问句。来源 `rules` 表示未调用模型，`qwen` 表示采纳本机模型，`fallback` 表示尝试后退回规则。应用另支持 `deepseek`，本评测关闭该接口。指标、失败编号和复现步骤见[路由评测](assistant/benchmarks/README.md)。
 
 `python -m assistant.evaluate` 运行 240 条模板化合成回归，比较整句任务顺序与依赖、复合请求中按类型匹配的任务数，以及整张服务清单的项目与数量。`--models` 允许已配置的模型参与，明确规则命中仍然优先。`--live` 另跑 24 组青岛旅行查询，每组 5 种表述，消耗高德配额。脚本对多候选模拟选择第一项，应用本身等待用户选择。按场景、命中缓存前的回源查询、高德操作分别计数。同一高德操作的传输重试合并计数。模板回归只能说明已覆盖的问法通过，不能推算真实住客准确率。
 

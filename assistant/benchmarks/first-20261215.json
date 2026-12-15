@@ -1,0 +1,232 @@
+{
+  "split": "test",
+  "sha256": "87811477b9ddbd6322f3a5d5347dabbed2db36f8a84d1fdc6bce91cc6bd1adda",
+  "rules": {
+    "scores": {
+      "total": 240,
+      "plan_exact": 221,
+      "unexpected_room": 0,
+      "full": 219,
+      "room_total": 103,
+      "room_exact": 102,
+      "fields_total": 52,
+      "fields_exact": 49,
+      "multi_expected": 122,
+      "multi_found": 118
+    },
+    "sources": {
+      "rules": 240
+    },
+    "failures": {
+      "T004": [
+        "plan"
+      ],
+      "T036": [
+        "plan"
+      ],
+      "T038": [
+        "plan"
+      ],
+      "T054": [
+        "plan"
+      ],
+      "T065": [
+        "plan"
+      ],
+      "T100": [
+        "plan",
+        "items"
+      ],
+      "T132": [
+        "plan",
+        "fields"
+      ],
+      "T133": [
+        "plan"
+      ],
+      "T136": [
+        "plan"
+      ],
+      "T148": [
+        "plan"
+      ],
+      "T155": [
+        "plan"
+      ],
+      "T156": [
+        "plan"
+      ],
+      "T159": [
+        "plan"
+      ],
+      "T161": [
+        "plan"
+      ],
+      "T164": [
+        "fields"
+      ],
+      "T182": [
+        "fields"
+      ],
+      "T200": [
+        "plan"
+      ],
+      "T203": [
+        "plan"
+      ],
+      "T211": [
+        "plan"
+      ],
+      "T218": [
+        "plan"
+      ],
+      "T229": [
+        "plan"
+      ]
+    }
+  },
+  "model": {
+    "name": "qwen2.5:latest",
+    "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+  },
+  "hybrid": {
+    "scores": {
+      "total": 240,
+      "plan_exact": 234,
+      "unexpected_room": 0,
+      "full": 232,
+      "room_total": 103,
+      "room_exact": 102,
+      "fields_total": 52,
+      "fields_exact": 50,
+      "multi_expected": 122,
+      "multi_found": 120
+    },
+    "sources": {
+      "rules": 222,
+      "fallback": 4,
+      "qwen": 14
+    },
+    "failures": {
+      "T004": [
+        "plan"
+      ],
+      "T065": [
+        "plan"
+      ],
+      "T100": [
+        "plan",
+        "items"
+      ],
+      "T164": [
+        "fields"
+      ],
+      "T182": [
+        "fields"
+      ],
+      "T200": [
+        "plan"
+      ],
+      "T218": [
+        "plan"
+      ],
+      "T229": [
+        "plan"
+      ]
+    },
+    "attempts": {
+      "T020": {
+        "source": "fallback",
+        "ms": 3651
+      },
+      "T028": {
+        "source": "fallback",
+        "ms": 60030
+      },
+      "T036": {
+        "source": "qwen",
+        "ms": 3980
+      },
+      "T038": {
+        "source": "qwen",
+        "ms": 3610
+      },
+      "T054": {
+        "source": "qwen",
+        "ms": 3821
+      },
+      "T065": {
+        "source": "fallback",
+        "ms": 3793
+      },
+      "T100": {
+        "source": "fallback",
+        "ms": 5448
+      },
+      "T132": {
+        "source": "qwen",
+        "ms": 3855
+      },
+      "T133": {
+        "source": "qwen",
+        "ms": 3894
+      },
+      "T136": {
+        "source": "qwen",
+        "ms": 3902
+      },
+      "T148": {
+        "source": "qwen",
+        "ms": 5328
+      },
+      "T155": {
+        "source": "qwen",
+        "ms": 6311
+      },
+      "T156": {
+        "source": "qwen",
+        "ms": 5757
+      },
+      "T159": {
+        "source": "qwen",
+        "ms": 5853
+      },
+      "T161": {
+        "source": "qwen",
+        "ms": 5775
+      },
+      "T203": {
+        "source": "qwen",
+        "ms": 8918
+      },
+      "T211": {
+        "source": "qwen",
+        "ms": 7192
+      },
+      "T229": {
+        "source": "qwen",
+        "ms": 7798
+      }
+    },
+    "latency_ms": {
+      "p50": 5328,
+      "p95": 60030
+    }
+  },
+  "improved": [
+    "T036",
+    "T038",
+    "T054",
+    "T132",
+    "T133",
+    "T136",
+    "T148",
+    "T155",
+    "T156",
+    "T159",
+    "T161",
+    "T203",
+    "T211"
+  ],
+  "regressed": []
+}
