@@ -8,6 +8,12 @@
 
 ## 任务路由与验证
 
+### 投递版演示
+
+[青岛海岚酒店助手在线演示](https://hailan-qingdao-guest-demo.littlemacaron5.chatgpt.site)单独发布静态目录 `showcase/`。在项目根目录用已配置的 `lang_env` 运行 `python -m assistant.examples.export_showcase`，从临时 SQLite 和真实 LangGraph 工作流重新导出 7 个示例。导出时屏蔽本机模型与第三方接口配置，模拟旅行工具，只保留任务类型、问答资料、候选名称、依赖、出行方式和清单等展示字段。
+
+运行 `python -m unittest discover -s tests -p test_showcase.py` 检查样例与后端响应是否一致。更新站点时仅同步 `index.html`、`style.css`、`mark.svg`、`qingdao.svg`、`samples.js`、`demo.js`。页面没有连接后端，浏览器内的角色切换和工单进度只用于演示。完整服务的会话隔离和权限验证仍由后端执行。
+
 ### 从请求到结果
 
 1. FastAPI 入口 `backend/asgi.py` 处理同源请求。`ChatRequest` 限定文本长度与附件组合。当前入住、媒体归属、候选列表和草稿均由服务端读取。
